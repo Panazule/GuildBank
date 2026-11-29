@@ -1,7 +1,7 @@
-# OpenDKP Character Roster Sync (Design Proposal)
+# OpenDKP Character Roster Sync (Design and Implementation Record)
 
-**Status:** design proposal only — nothing in this document is implemented. No code, migration, template, setting or test accompanies it.
-**Scope:** a character-name **suggestion** facility for `/account/profile`. GuildBank periodically caches the OpenDKP Aeternus roster and offers matching names while a member types a character name. Nothing about name ownership, validation or authentication changes.
+**Status:** implemented 2026-11-29. Phase 1 (the SQLite roster cache, background/manual refresh, profile suggestions, Administrator settings diagnostics and the additional Officer/Administrator character list) is in the working tree with code, migration, templates and tests. This document remains the behavioural specification; the implementation record and extensions are in §19.
+**Scope:** a character-name **suggestion** facility for `/account/profile`, plus the implemented read-only Officer/Administrator roster visibility page. GuildBank periodically caches the OpenDKP Aeternus roster and offers matching names while a member types a character name. Nothing about name ownership, validation or authentication changes.
 **Non-goals:** making OpenDKP authoritative, validating that a member *owns* a character, writing anything to OpenDKP, storing OpenDKP credentials, building a general-purpose guild roster API, importing OpenDKP ranks into GuildBank roles, and any notification or Discord-delivery mechanism.
 **Builds on:** the SQLite application store, `UserCharacters` and `CharacterService`, the profile page, the `SettingDefinitions` allowlist, the `internal/platform/discord` bounded-HTTP-client precedent, the vendored static-asset model and the route-authorization matrix.
 
@@ -21,7 +21,7 @@
 | Empty roster response | Treated as a **failure**, not as "delete everything" | §5.3 |
 | UI | `<datalist>` in v1 (zero JavaScript, CSP-safe, inherently allows free text). A same-origin type-ahead script plus JSON endpoint is Phase 2, gated on roster size or metadata display | §6 |
 | Claimed names | Excluded from suggestions so members are not offered a name that is guaranteed to `409` | §6.5, §11.3 |
-| Administration | Read-only status block plus a CSRF-protected **Refresh** button on the existing Administrator-only settings page. No new page, no new nav entry | §7 |
+| Administration | Read-only status block plus a CSRF-protected **Refresh** button on the existing Administrator-only settings page. **Implemented extension:** a read-only Officer/Administrator character list page with its own refresh action (§19.3) | §7, §19.3 |
 | New settings | `OpenDkpEnabled` (default `false`), `OpenDkpRosterUrl`, `OpenDkpRosterRefreshHours` (default `24`) | §9.4 |
 | Schema | One additive SQLite migration, `0006_opendkp_roster.sql`, creating `OpenDkpRoster` and `OpenDkpRosterSync`. No MariaDB migration | §9 |
 | Readiness | `/readyz` is **not** extended. An OpenDKP outage must never take GuildBank out of service | §10.2 |
@@ -326,7 +326,7 @@ The exclusion is also cheap: `NOT EXISTS (SELECT 1 FROM UserCharacters uc WHERE 
 - keeps "configure" and "observe" in one place, which is how an operator debugs this feature;
 - costs one route in the authorization matrix (`POST /admin/settings/opendkp/refresh` → `classAdmin`).
 
-The refresh handler redirects back with a fixed notice code — `opendkp-refreshed` or `opendkp-refresh-failed` — following the `profileNotice` convention, never echoing a provider message.
+The refresh handler redirects back with a fixed notice code — `?opendkp=refreshed`, `failed` or `busy` — following the `profileNotice` convention, never echoing a provider message. **Implementation note:** the delivered status/refresh block remains on Settings, and a separate Officer/Administrator character list page was added later under the same cached-roster model (§19.3); it does not change the Settings authorization.
 
 ### 7.3 What *not* to expose
 
@@ -357,12 +357,12 @@ The boundary to hold in code review: **the cache may inform what is displayed, n
 
 ## 9. Schema impact (design question 8)
 
-Nothing in this section is to be written as part of this document; it describes the migration an approved implementation would add.
+This section is implemented as `0006_opendkp_roster.sql`; the DDL below matches the delivered tables and seed rows.
 
 ### 9.1 Tables
 
 ```sql
--- 0006_opendkp_roster.sql  (proposed; not implemented)
+-- 0006_opendkp_roster.sql  (implemented 2026-11-29)
 CREATE TABLE OpenDkpRoster (
     CharacterName      TEXT    NOT NULL COLLATE NOCASE PRIMARY KEY,
     OpenDkpCharacterId INTEGER NULL,
@@ -424,7 +424,7 @@ LIMIT 10;
 | Key | Type | Default | Validation |
 |---|---|---|---|
 | `OpenDkpEnabled` | `boolean` | `false` | `true`/`false` |
-| `OpenDkpRosterUrl` | `url` | `https://api.opendkp.com/clients/aeternus/characters` | `https://` only, no credentials, no query or fragment, ≤512 characters |
+| `OpenDkpRosterUrl` | `url` | `https://api.opendkp.com/clients/aeternus/characters` | `https://` only, no credentials or fragment (query parameters are permitted) |
 | `OpenDkpRosterRefreshHours` | `integer` | `24` | 1–168 |
 
 A single URL setting (rather than base URL + client slug) keeps another guild's deployment to one edit and avoids inventing a slug grammar GuildBank does not own. The default embeds `aeternus` only as a **default**, never as hard-coded behaviour, so a fork needs no code change.
@@ -503,7 +503,7 @@ If observability is wanted, it belongs on `/admin/settings` (§7) and in the WAR
 
 ### 11.1 Components
 
-| Component | Package / file (proposed) | Responsibility |
+| Component | Package / file | Responsibility |
 |---|---|---|
 | `OpenDkpClient` | `internal/platform/opendkp/client.go` | Bounded GET, status handling, `io.LimitReader`, JSON decode into the five-field record struct, `ETag`/`If-None-Match`, `User-Agent: GuildBank/<version>`, error codes from §5.2. Mirrors `internal/platform/discord/client.go`. A `nil *http.Client` falls back to the shared bounded default, exactly as Discord does |
 | `RosterService` | `internal/service/opendkp.go` | `Suggestions(ctx, userID, limit)`; `Status(ctx)`; `Refresh(ctx, actor)`; `MaybeRefresh(ctx)` with single-flight, backoff and the TTL decision. Reads settings through `SettingsService` (already a dependency of every service) and never touches repositories directly |
@@ -519,7 +519,7 @@ If observability is wanted, it belongs on `/admin/settings` (§7) and in the WAR
 ```
 accountsHandler.Profile
   ├── characterService.List(ctx, userID)               (unchanged)
-  ├── roster.Suggestions(ctx, userID, cap)             (new; may return nil)
+  ├── roster.Suggestions(ctx, cap)                    (new; may return nil)
   │     ├── settings.OpenDkpEnabled? false or error → nil
   │     ├── store.ListRosterNames(...) → names
   │     └── roster.MaybeRefresh(ctx)   → fire-and-forget, never awaited
@@ -640,7 +640,7 @@ Confidence: **high for P1.** The risky parts are pre-solved — the bounded clie
 
 ---
 
-## 15. Decision register (proposed)
+## 15. Decision register (adopted)
 
 | ID | Decision |
 |---|---|
@@ -651,7 +651,7 @@ Confidence: **high for P1.** The risky parts are pre-solved — the bounded clie
 | D-ODK-5 | An **empty** or shape-invalid response is a failure; the cache is never emptied by it |
 | D-ODK-6 | Suggest only names **not already claimed** in `UserCharacters` (the owner may narrow to the member's own names) |
 | D-ODK-7 | The UI is a native **`<datalist>`** in v1; type-ahead is Phase 2 |
-| D-ODK-8 | Administration is a **status block + manual refresh** on `/admin/settings`, visible to `CanManageSettings` only |
+| D-ODK-8 | Administration is a **status block + manual refresh** on `/admin/settings`, visible to `CanManageSettings` only. **Implementation extension:** a read-only `/admin/opendkp/characters` page with its own manual refresh is visible to Officers and Administrators (§19.3) |
 | D-ODK-9 | **No** `/readyz` check, **no** audit event, **no** member-visible error state |
 | D-ODK-10 | The feature ships **disabled**; enabling is an explicit Administrator action |
 | D-ODK-11 | The client mirrors `internal/platform/discord`: 10 s timeout, 512-byte error excerpts, `io.LimitReader` |
@@ -659,9 +659,9 @@ Confidence: **high for P1.** The risky parts are pre-solved — the bounded clie
 
 ---
 
-## 16. Open questions for the owner
+## 16. Open questions and approved answers
 
-| ID | Question | Proposed default |
+| ID | Question | Approved answer |
 |---|---|---|
 | OQ-1 | Should `Class`/`Level` be stored even though v1 does not show them? | Yes — free at swap time, avoids a later migration (§2.4) |
 | OQ-2 | Should the exclusion in D-ODK-6 cover all accounts' names, or only the member's own? | All accounts' names (§6.5) |
@@ -673,7 +673,7 @@ Confidence: **high for P1.** The risky parts are pre-solved — the bounded clie
 
 ---
 
-## 17. How the change would be validated (if approved)
+## 17. Validation performed
 
 | Layer | Test |
 |---|---|
@@ -688,4 +688,88 @@ Confidence: **high for P1.** The risky parts are pre-solved — the bounded clie
 
 ## 18. Bottom line
 
-Cache the OpenDKP roster in SQLite, refresh it lazily at most once a day in the background, render the names as a native `<datalist>` beside the existing character-name input, and show the sync state only to Administrators. Every failure path renders the page exactly as it looks today, the roster never enters an authorization decision, and `UserCharacters` with its case-insensitive unique index remains the only source of truth about who owns what. About two developer-days of work, one additive migration, no new dependency, and a switch that stays off until someone turns it on.
+Cache the OpenDKP roster in SQLite, refresh it lazily at most once per configured interval in the background, render the names as a native `<datalist>` beside the existing character-name input, and show the sync state to Administrators. Every failure path renders the page exactly as it looks without the feature, the roster never enters an authorization decision, and `UserCharacters` with its case-insensitive unique index remains the only source of truth about who owns what. **Implemented 2026-11-29**, with one delivered extension: the Officer/Administrator character list (§19.3).
+
+---
+
+## 19. Implementation record (2026-11-29)
+
+Phase 1 is implemented, including one delivered extension: the
+Officer/Administrator OpenDKP Character List. The feature remains off by default
+and none of the invariants in §2.3 changed.
+
+### 19.1 Delivered components
+
+| Area | Implementation |
+|---|---|
+| Schema | SQLite migration `internal/repository/sqlite/migrations/0006_opendkp_roster.sql` creates `OpenDkpRoster` and `OpenDkpRosterSync` exactly as specified and seeds the three settings (`OpenDkpEnabled=false`, Aeternus URL, `24` hours). No MariaDB migration. |
+| Client | `internal/platform/opendkp/client.go`: one bounded GET with a 10 s timeout, 8 MiB body cap, 20,000-record cap, `ETag`/`If-None-Match`, `Accept: application/json`, `GuildBank/<version>` user agent, case-insensitive field matching, name normalisation/validation and the §5 shape checks. Error codes are the `domain.RosterError*` constants; the provider excerpt stays in memory for a DEBUG log only. |
+| Domain | `internal/domain/opendkp.go`: `RosterEntry`, `RosterSyncState`, `RosterCharacter` (the joined read projection) and the bounded error codes. The OpenDKP `User` handle remains absent. |
+| Repository | `repository/sqlite/opendkp_characters.go`: claim-excluded names for suggestions; one-transaction `ReplaceRoster`; `RosterSyncStatus`; `MarkRosterAttempt`; and `ListRosterCharacters`, a read-only `LEFT JOIN` to `UserCharacters`/`Users` for account and Discord mapping. |
+| Service | `service/opendkp.go`: `Suggestions`, `Characters`, `MaybeRefresh`, `Refresh`, `Status` and `Enabled`, with TTL, single-flight, 5/15/60-minute backoff, 60-second manual throttle, 30-second refresh bound, stale-on-failure and success-backoff reset. Store/fetcher interfaces keep `api` independent of repositories. |
+| Profile | `account_profile.html` renders `list="opendkp-roster"` and a `<datalist>` only when suggestions are non-empty. The read path calls `Suggestions` and never waits for a refresh; free text remains valid and server-side character validation is unchanged. |
+| Settings | The three definitions are in `service.SettingDefinitions` with validators. `/admin/settings` renders the roster status block and the CSRF-protected Administrator refresh action; responses use `?opendkp=refreshed|failed|busy` and never echo provider text. |
+| Wiring | `platform/app` constructs the client and service; `api.Deps` carries the service; no goroutine is started at boot. |
+
+### 19.2 Synchronisation and cache behaviour as implemented
+
+- A profile read serves the cached list and calls `MaybeRefresh`; the decision is
+  skipped when disabled, unconfigured, already refreshing, backing off or within
+  the configured TTL.
+- An empty, invalid or shape-mismatched payload is a failure and leaves the old
+  snapshot. A `304` updates only timestamps/ETag. Failure updates the attempt and
+  error columns without changing the roster or `CharacterCount`.
+- A successful refresh parses and filters before opening the transaction, then
+  deletes and inserts the snapshot and writes the sync row in one commit. A
+  case-duplicate is ignored at insert and counted; a shrink below half the prior
+  count is applied and logged.
+- Refreshes use a detached process context rather than the request context;
+  shutdown cancels the attempt and rolls back the swap.
+
+### 19.3 Officer/Administrator Character List (implementation extension)
+
+The implementation extends Phase 1 with a roster-visibility page. This is additional to
+D-ODK-8's Administrator settings block, not a replacement for it.
+
+| Concern | Implemented behaviour |
+|---|---|
+| Routes | `GET /admin/opendkp/characters` and `POST /admin/opendkp/characters/refresh` in the existing `officer` group. The settings refresh remains Administrator-only. |
+| Data source | SQLite only. `RosterService.Characters` calls `ListRosterCharacters`; the page never calls OpenDKP and does not require suggestions to be enabled. |
+| Columns | Character name, claiming GuildBank account, Discord linked flag, Discord username, class, level and rank. Unclaimed names stay visible with blank account/Discord values. |
+| Search/filter | Case-insensitive contains search over character, account and Discord username; claim status (`all`/`claimed`/`unclaimed`); Discord status (`all`/`linked`/`not-linked`). Unknown values normalise to `all`. |
+| Sort | `name`, `account`, `discord`, `class`, `level`, `rank`; `asc`/`desc`; character name is the stable tie-breaker and level compares as a zero-padded number. Unknown values normalise to name/ascending. |
+| Summary/states | Last successful sync, cached, claimed and unclaimed totals, and the filtered “shown” count. Disabled, unconfigured, empty, no-match and unavailable-store states are rendered explicitly. |
+| Refresh | Reuses `refreshRosterOutcome` (the Settings action's implementation) and redirects with the same bounded outcomes. The action is CSRF-protected, throttled and single-flight; it writes no audit row. |
+| Navigation | The Administration landing page carries an “OpenDKP characters” card linking to the page. |
+
+
+### 19.4 Claim feedback change
+
+A rejected duplicate claim now identifies the attempted name in both transports:
+the HTML profile field error and the JSON `characterName` field message read
+`The character "<name>" has already been claimed. If you believe this is
+incorrect, please contact an officer.` The owner is never disclosed. The message
+is generated by the API handler from the submitted value, not by the repository,
+so the store's uniqueness rule is unchanged.
+
+### 19.5 Validation
+
+`gofmt -l internal` prints nothing; `go build ./...`, `go vet ./...` and
+`go test ./... -count=1 -timeout 300s` pass. Tests cover the migration and its
+seed/survival/NOCASE invariants, the client's status/shape/limit handling,
+service TTL/backoff/single-flight/manual refresh, atomic swap rollback,
+claim-excluded and joined repository reads, settings validation/persistence,
+profile suggestions, the character list's authorization/search/filter/sort/
+summary/notices, the refresh outcomes and the named claim message.
+
+### 19.6 Known limitations
+
+- The character list is unpaginated and renders every cached row (the refresh
+  client bounds the cache at 20,000; the 5,000-name limit applies only to the
+  profile suggestion list).
+- There is no scheduled ticker, startup fetch or background reconciliation.
+- The roster is not authoritative and never feeds ownership, authorization,
+  notification targeting or audit.
+- `/readyz` remains unaffected by OpenDKP availability.
+- The deferred Phase 2 type-ahead endpoint and Phase 3 reconciliation report are
+  not part of this implementation.

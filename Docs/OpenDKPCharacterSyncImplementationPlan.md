@@ -1,10 +1,10 @@
 # OpenDKP Character Roster Sync — Phase 1 Implementation Plan
 
-**Status:** planning only. Nothing in this document is implemented: no code, migration,
-template, setting or test accompanies it. The behavioural specification is
-`OpenDKPCharacterSyncDesign.md` (the design), and every statement here is subordinate to it.
-Where this plan names a file, symbol or SQL statement that the design left as a sketch, that
-naming is a proposal for the implementer to follow, not an approval of the change.
+**Status:** implemented 2026-11-29. The Phase 1 migration, client, service,
+settings, profile suggestions, Administrator diagnostics/refresh and the
+additional Officer/Administrator character list are present with tests. This
+document remains the implementation plan; the delivered result, extensions and
+limitations are recorded in §11.
 
 **Approved inputs:** the design document as written, plus the owner's answers to its seven
 open questions (`OQ-1`…`OQ-7`, design §16). Those answers are recorded in §1.2; the frozen
@@ -1221,6 +1221,70 @@ Before the plan is treated as approved, a reviewer should be able to tick each l
 | OQ-6 | One roster URL setting | §6.1 |
 | OQ-7 | No background ticker | §3.5, §4.4 |
 
-**Status:** planning document only. No source, migration, template, database or API change is
-made or authorised by this file; implementation starts only after this plan is approved.
+**Status:** implemented 2026-11-29. The delivered result and the
+character-list extension are recorded in §11; no statement in this plan should be
+read as still-pending approval.
+
+
+---
+
+## 11. Implementation status (2026-11-29)
+
+Phase 1 was implemented as planned, with one delivered additional surface:
+the Officer/Administrator OpenDKP Character List. The detailed behavioural
+record is `OpenDKPCharacterSyncDesign.md` §19; this section records the delivered
+plan deltas and validation.
+
+### 11.1 Delivered as planned
+
+- `internal/repository/sqlite/migrations/0006_opendkp_roster.sql` creates
+  `OpenDkpRoster`/`OpenDkpRosterSync`, the singleton seed row and the three
+  settings rows. No existing table is altered and no MariaDB migration is added.
+- `internal/platform/opendkp` implements the bounded GET, ETag/304 handling,
+  normalisation, shape check and bounded error codes. It performs no retry.
+- `internal/domain/opendkp.go` and `internal/service/opendkp.go` implement the
+  cache models, `Suggestions`, `MaybeRefresh`, `Refresh` and `Status`, with TTL,
+  single-flight, backoff, manual throttle and atomic swap.
+- `internal/repository/sqlite/opendkp_characters.go` implements claim-excluded
+  names, the swap, diagnostics reads and `ListRosterCharacters` for the new page.
+- `/account/profile` renders the conditional `<datalist>`; `/admin/settings`
+  renders diagnostics and the Administrator refresh action.
+- The route-authorization matrix classifies both new routes, and the profile
+  datalist is absent byte-for-byte when disabled, empty or failed.
+
+### 11.2 Delivered extensions and deltas
+
+| Item | Delivered behaviour | Reason |
+|---|---|---|
+| Character List page | `GET /admin/opendkp/characters` in the `officer` group, with search over character/account/Discord, claim and Discord filters, six sorts and summary counts. It joins `OpenDkpRoster` to `UserCharacters`/`Users` but remains read-only and cache-only. | Delivered Officer/Admin visibility extension; see design §19.3. |
+| Page refresh | `POST /admin/opendkp/characters/refresh` reuses `refreshRosterOutcome`; the action is available to Officers on this page, while `/admin/settings/opendkp/refresh` remains Administrator-only. | The page is already Officer-visible; configuration remains Administrator-only. |
+| Claim message | Duplicate claims now name the attempted character in HTML and JSON without disclosing the owner. | Makes a `409` actionable; no ownership rule change. |
+| New store method | `ListRosterCharacters` was added to `RosterStore` and the SQLite store. | Supplies the joined claim/Discord projection for the page; the suggestion query remains unchanged. |
+| New service method | `RosterService.Characters` returns the joined projection and never triggers a refresh. | Keeps the page cache-only and usable while suggestions are disabled. |
+
+The files that §1.3 and §9 required to remain untouched (`UserCharacters`, the
+character service/store, public request pages, MariaDB writes, readiness and the
+audit trail) remain untouched except for the read-only join and the API-layer
+claim message.
+
+### 11.3 Validation
+
+`gofmt -l internal` prints nothing; `go build ./...`, `go vet ./...` and
+`go test ./... -count=1 -timeout 300s` pass. Tests exercise the migration and its
+seed/survival/NOCASE/singleton invariants, client status and shape handling, TTL
+and backoff decisions with a fake clock, single-flight and manual throttling,
+atomic swap rollback, claim exclusion, joined roster rows, settings persistence,
+profile datalist rendering, page authorization/search/filter/sort/summary,
+refresh notices/outcomes and the named claim message.
+
+### 11.4 Not delivered (unchanged non-goals)
+
+- Phase 2 JSON type-ahead endpoint, script or ARIA asset.
+- Phase 3 reconciliation report, daily ticker or startup refresh.
+- Suggestions on the public request form.
+- Any OpenDKP write, credential storage, rank-to-role mapping or ownership
+  validation.
+- Pagination for the roster page; it renders every cached row. The refresh client
+  bounds the cache at 20,000, while the 5,000-name limit applies only to profile
+  suggestions.
 

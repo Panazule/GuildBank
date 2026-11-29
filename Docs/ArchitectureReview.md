@@ -5,8 +5,8 @@
 | Document ID | AR-001 |
 | Source specification | `Design.md` v1.6.1 (authoritative; body L1–L854, decisions L855–L1161, amendments AM-01–AM-05 at L1163–L1263, informational status at L1265–L1274) |
 | Review date | 2026-11-20 |
-| Revision | 1.3 — 2026-11-21, incorporates v1.6/v1.6.1 decisions and the Phase 3 implementation status |
-| Status | Complete — v1.6.1 amendments incorporated; Phases 0–3 implemented; B-5 is an operational follow-up (loader/grants), B-6 remains partial only for offline setup recovery |
+| Revision | 1.4 — 2026-11-29, adds the implemented OpenDKP roster-cache and character-list review |
+| Status | Complete — v1.6.1 amendments incorporated; Phases 0–5 and the OpenDKP roster slice implemented; B-5 is an operational follow-up (loader/grants), B-6 remains partial only for offline setup recovery |
 | Scope | Layered architecture, data architecture, integration model, security posture, delivery readiness |
 
 This review treats `Design.md` v1.6.1 as the authoritative specification. v1.6 appends **Version 1.6 Final Decisions** (D-01–D-13, L855–L1161); v1.6.1 appends **Version 1.6.1 Amendments** (AM-01–AM-05, L1163–L1263). The non-normative implementation-status block at L1265–L1274 records delivery progress only. Both decision sections state that they supersede conflicting text elsewhere. The body (L1–L854) and the decision text keep their original line numbers, so every anchor cited here (L109, L166, L233, L531, L699, L773, L797, L855, L930, L1049) remains valid. Where this document disagrees with the specification, the specification wins; every deviation is raised as a finding and requires an explicit specification change. Sections 3–8 preserve the baseline analysis in which the findings were raised; §11 records the disposition of every finding affected by v1.6 and v1.6.1, and §12 lists what remains open. Line references (`L###`) point at `Design.md`. `D-xx` denotes a v1.6 specification decision, `AM-xx` a v1.6.1 amendment, and `E-xx` an engineering decision from §9.
@@ -347,3 +347,32 @@ The architecture remains appropriate for a self-hosted guild utility and is now 
 Resolution order: (1) assign the `Items` loader and load a development dataset; (2) define setup recovery and the session lifecycle; (3) close the audit taxonomy and the warning sink; (4) freeze the selection and HTMX contracts; (5) obtain two real collector exports before Phase 6. `Items` provisioning is an operational prerequisite, not a design decision, and proceeds in parallel.
 
 With those underway, Phases 1–4 can start immediately and Phase 6 can follow on the documented sample. The remaining risk is concentrated in the parser and in cross-store audit delivery; both are testable with the fixtures the plan already requires, provided the fixtures are real.
+
+---
+
+## 14. Implemented OpenDKP roster integration (reviewed 2026-11-29)
+
+The OpenDKP Phase 1 design is implemented as an optional suggestion and
+visibility feature. It does not change the five-layer rule, the two-store
+ownership model or the character-name authority.
+
+| Concern | Implemented decision | Architectural assessment |
+|---|---|---|
+| Store ownership | The roster and its diagnostics row live in SQLite beside `UserCharacters`, created by additive migration `0006_opendkp_roster.sql`. MariaDB is untouched. | Correct. The cache is application/reference data, is disposable and rebuildable, and its absence cannot affect guild-store readiness. It is not guild inventory or audit. |
+| External integration | `internal/platform/opendkp` is a bounded HTTP adapter with a 10 s timeout, 8 MiB body cap, 20,000-record cap, `ETag`/`304`, case-insensitive field matching and shape rejection. It performs one GET and never retries. | Matches the existing Discord-adapter pattern. Provider failure is contained in the adapter and normalised to bounded codes; response text is never persisted or rendered. |
+| Service boundary | `RosterService` owns TTL, single-flight, backoff, the atomic swap, manual-refresh throttling and joined roster reads. It depends on narrow store and fetcher interfaces declared in `service`; no repository type reaches `api`. | Preserves the dependency rule and keeps retry/caching policy out of the adapter. The 30 s refresh bound and one-transaction swap limit SQLite writer-lock time. |
+| Cache semantics | Reads are cache-only. A refresh is triggered lazily after a profile read or explicitly by an operator; stale data keeps serving after any failure. An empty/shape-invalid response never empties the cache. A `304` updates timestamps only. | Correct for an optional hint. There is no request-path network dependency, no readiness coupling, no startup fetch and no ticker. |
+| Suggestions | `/account/profile` conditionally renders a native `<datalist>` of names not present in `UserCharacters` for any account, capped at 5,000; free text is always accepted and ownership rules are unchanged. | Sound least-coupling UI. It adds no JavaScript, CSP change or write path, and excludes guaranteed-`409` choices without turning OpenDKP into an authorization input. |
+| Administration | `/admin/settings` remains Administrator-only and shows source, interval, last attempt/success, counts, error code and cap state with a CSRF-protected refresh. The new Officer/Administrator `GET /admin/opendkp/characters` page reads the cache only and adds claim/Discord joins, search, filters, sorts and a refresh action. | The page is a read projection, not a new source of truth. Widening its refresh action to Officers is an intentional visibility decision because those roles already read the page; the Settings refresh and all configuration remain Administrator-only. |
+| Error/claim feedback | Duplicate claims name the attempted character but never the owner. Refresh outcomes are reduced to `refreshed`, `failed` or `busy`; provider detail is logged, not echoed. | Consistent with the existing error envelope and privacy rule. No bulk ownership information is disclosed beyond the approved roster projection. |
+| Observability and audit | Refresh success/failure is logged with bounded fields; no audit row is written; `/readyz` is unchanged. | Correct classification: a daily cache refresh is operational telemetry, not a guild data event, and an OpenDKP outage must not take GuildBank out of service. |
+
+**Residual risks.** The list is unpaginated and renders every cached row; the
+refresh client bounds the cache at 20,000 records, while the 5,000-name limit
+applies only to the profile suggestion list. A larger roster would need the
+deferred paging/type-ahead work.
+The cache is per-instance SQLite, so multiple instances would refresh
+independently (cheap and idempotent, but not coordinated). The feature has no
+scheduled warm-up, so the first profile view after expiry pays only the
+background refresh, not page latency. Documentation must continue to describe
+OpenDKP as a suggestion source that never grants, moves or validates ownership.

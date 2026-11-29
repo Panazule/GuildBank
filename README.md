@@ -5,28 +5,24 @@ specification is [`Design.md`](Design.md) v1.6.1; delivery is tracked in
 [`Docs/ProjectStatus.md`](Docs/ProjectStatus.md) and
 [`Docs/ImplementationPlan.md`](Docs/ImplementationPlan.md).
 
-**Current scope: Phase 0 approved; Phase 1 approved and complete; Phase 2
-item-metadata integration approved and complete; Phase 3 import pipeline
-approved, complete and live-validated; Phase 4 public inventory read path
-approved, complete and live-validated. Phase 5 is not started.**
-The process builds, starts, migrates SQLite and MariaDB, serves the four-step
-setup wizard, creates a bcrypt-hashed administrator, issues server-side
-sessions, enforces CSRF and default-deny admin routes, rate-limits login and
-persists typed settings. The MariaDB item repository is read-only and resolves
-EQUIDs into decoded class/race metadata, including the approved
-missing-metadata behavior. The development `GuildBank.items` copy was imported
-and validated with 144,712 rows; PD-10 through PD-20 are approved. Phase 3 adds
-the admin import pipeline: upload, parsing, normalized staging, selection and
-atomic commit into `GuildBankItems`, with import-scoped audit writes and the
-`/admin/imports` screens. PD3-01 through PD3-14 and all six Phase 3 plan
-defaults are approved. Phase 4 adds the anonymous inventory list, item detail
-and `/api/v1/items` API with name search, class/race/type filters, natural/date
-sorts, deterministic pagination, UTC availability states and EQResource links.
-The authenticated Compose upload → selection → commit workflow and the public
-list/detail/API, restart, outage and recovery paths have passed
-(`Docs/Phase4Validation.md`). Manual inventory administration, the general
-audit UI/outbox and user management remain later phases; Phase 5 has not
-started.
+**Current scope: Phases 0–5 are implemented, together with partial issuance,
+account administration, Discord linking/sign-in, self-service registration and the
+OpenDKP roster integration.** The process builds, starts, migrates SQLite and
+MariaDB, serves the four-step setup wizard, creates a bcrypt-hashed administrator,
+issues server-side sessions, enforces CSRF and role-gated routes, rate-limits login
+and persists typed settings. The MariaDB item repository is read-only and resolves
+EQUIDs into decoded class/race metadata, including the approved missing-metadata
+behavior; the development `GuildBank.items` copy was validated with 144,712 rows.
+The import pipeline provides upload, parsing, normalized staging, selection and
+atomic commit, with import-scoped audit writes. The public inventory supports
+search, class/race/type filters, natural/date sorts, pagination, UTC availability
+states and EQResource links. Administrative inventory adds create/edit/remove/
+restore, bulk removal, issue/return, movement history and the audit viewer.
+Member accounts can hold globally unique character names, link Discord and sign in
+with it, and optionally receive claim-excluded OpenDKP roster suggestions. Officers
+and Administrators can inspect the cached roster on the OpenDKP Character List,
+including GuildBank claim and Discord mapping. The general audit outbox/taxonomy,
+dashboard and pagination for the roster page remain future work.
 
 ## Requirements
 
@@ -151,7 +147,7 @@ with no session, which an Administrator approves from `/admin/users`
 | POST | `/api/v1/auth/logout` | Revoke the session; requires authentication and CSRF |
 | GET | `/api/v1/auth/session` | Current account, role and expiry; any signed-in role |
 | GET | `/api/v1/auth/csrf` | Issue a signed CSRF token for API clients |
-| GET | `/account/profile` | Profile page: the account's character names with add and remove, its Password section (Set or Change) and its Discord section |
+| GET | `/account/profile` | Profile page: the account's character names with add and remove (with optional OpenDKP roster suggestions), its Password section (Set or Change) and its Discord section |
 | GET | `/account/password` | Password page; renders **Set password** for a passwordless account and **Change password** otherwise, posting to the matching endpoint |
 | POST | `/api/v1/auth/password/set` | Establish the first password from a signed-in passwordless account; no current password; JSON or `303 /account/password?set=1`; `422` when the account already has one or the fields fail policy |
 | POST | `/api/v1/auth/password/change`, `/api/v1/auth/password` | Change the password with the current one; JSON or `303 /account/password?changed=1`; a passwordless account is refused (`422`). The second path is the pre-0005 alias |
@@ -177,6 +173,9 @@ with no session, which an Administrator approves from `/admin/users`
 | GET | `/admin/settings` | Administrator settings screen |
 | GET | `/api/v1/settings` | Redacted settings JSON; secrets never returned |
 | PUT/POST | `/api/v1/settings` | Validate and persist settings; POST is the HTML form adapter for PUT |
+| POST | `/admin/settings/opendkp/refresh` | Administrator manual OpenDKP roster refresh; CSRF-protected and throttled |
+| GET | `/admin/opendkp/characters` | Officer/Administrator cached OpenDKP character list with claim/Discord mapping, search, filters and sorts |
+| POST | `/admin/opendkp/characters/refresh` | Officer/Administrator manual OpenDKP roster refresh from the character list; same shared action as Settings |
 | GET | `/admin/imports` | Import history and upload form |
 | GET | `/admin/imports/:batchID` | Batch review page; read-only for terminal batches |
 | GET | `/api/v1/imports` | Recent batches (`limit`, `beforeId`) |

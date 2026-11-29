@@ -3,9 +3,9 @@
 | Field | Value |
 |---|---|
 | Document ID | PS-002 |
-| As-of date | 2026-11-21 |
+| As-of date | 2026-11-29 |
 | Source specification | `Design.md` v1.6.1 |
-| Scope | Phases 0–4 approved; Phase 1 identity/settings, Phase 2 item metadata, Phase 3 import pipeline and Phase 4 public inventory read path implemented (no manual inventory, general audit UI or user management) |
+| Scope | Phases 0–5 implemented; P1 identity/settings, P2 item metadata, Phase 3 imports, Phase 4 public inventory, Phase 5 admin inventory, partial issuance, account administration, Discord identity, self-registration and the OpenDKP roster cache/character list are present |
 | Related | `Docs/ProjectStatus.md`, `Docs/ImplementationPlan.md` §Phase 1, `README.md` |
 
 This document maps every generated directory and major file to its
@@ -25,6 +25,7 @@ GuildBank/
 │   │   ├── user_admin.go         Account-administration input models and username rules
 │   │   ├── character.go          Profile character name rules and the per-account cap
 │   │   ├── discord.go            Discord identity, token and profile models
+│   │   ├── opendkp.go            Cached roster entry, joined roster character and sync diagnostics models
 │   │   ├── item.go               Logical Item and ItemReference contracts
 │   │   ├── import.go             Import batch/row/location/warning/commit contracts
 │   │   └── inventory.go          Public inventory sort/filter/projection/page contracts
@@ -41,6 +42,7 @@ GuildBank/
 │   │   ├── user_admin.go         Account create/role/status/reset/delete, own password set/change and reset grant
 │   │   ├── characters.go         Profile character list for the account owner and administrative removal
 │   │   ├── discord.go            Discord configuration, link/unlink workflow, sign-in session issuance and audit
+│   │   ├── opendkp.go            Roster cache, lazy/manual refresh, suggestions, diagnostics and claim join
 │   │   ├── setup.go              Wizard validation, DB test and atomic commit
 │   │   ├── settings.go           Typed setting allowlist, validation and session policy
 │   │   ├── import_parser.go      Canonical TSV parser, limits and diagnostics
@@ -59,10 +61,11 @@ GuildBank/
 │   │   ├── sqlite/
 │   │   │   ├── store.go          Open/pragmas/setup probe/checkpoint
 │   │   │   ├── migrate.go        Forward-only PRAGMA user_version runner
-│   │   │   ├── migrations/       0001_phase1.sql (Users, Settings, Sessions), 0002_user_roles.sql (Member/Officer/Admin), 0003_user_profiles.sql (Discord columns, UserCharacters), 0004_self_registration.sql (AccountStatus, Origin, GuildVerifiedAt) and 0005_password_capability.sql (Users.HasPassword)
+│   │   │   ├── migrations/       0001_phase1.sql (Users, Settings, Sessions), 0002_user_roles.sql (Member/Officer/Admin), 0003_user_profiles.sql (Discord columns, UserCharacters), 0004_self_registration.sql (AccountStatus, Origin, GuildVerifiedAt), 0005_password_capability.sql (Users.HasPassword) and 0006_opendkp_roster.sql (OpenDkpRoster, OpenDkpRosterSync, OpenDKP settings)
 │   │   │   ├── users.go          Account lookup, LastLogin, admin count, role/disable guards, HasPassword capability
 │   │   │   ├── characters.go     Profile character list, cap, global uniqueness and ownership-scoped delete
-│   │   ├── discord.go        Discord identity columns: read, owner lookup, link and unlink
+│   │   │   ├── opendkp_characters.go Roster cache reads/swap, sync diagnostics and claim/Discord join
+│   │   │   ├── discord.go        Discord identity columns: read, owner lookup, link and unlink
 │   │   │   ├── sessions.go       Hashed-token CRUD, absolute-expiry purge
 │   │   │   ├── settings.go       Typed settings list/upsert
 │   │   │   ├── setup.go          Atomic administrator + settings transaction
@@ -97,6 +100,7 @@ GuildBank/
 │   │   ├── admin_audit.go        Audit viewer and per-record history handlers
 │   │   ├── users.go              Account list/create/detail pages, JSON API and the Set/Change own password page and endpoints
 │   │   ├── profile.go            Profile page and /api/v1/me/characters (owner-scoped)
+│   │   ├── roster_pages.go       Officer/Administrator OpenDKP character list and refresh handler
 │   │   ├── discord.go            Discord link start (GET navigation + POST JSON), callback, unlink, identity API, sign-in start/callback
 │   │   ├── discord_state.go      Signed OAuth state bound to flow, account, session and destination
 │   │   ├── admin_navigation.go   returnTo allowlist and navigation-context helpers
@@ -112,7 +116,7 @@ GuildBank/
 │   ├── web/
 │   │   ├── embed.go              Embedded template/static filesystems
 │   │   ├── embed_test.go         Import guard + embed checks
-│   │   ├── templates/            setup, login, settings, imports, import_detail, inventory_list, inventory_detail, admin_inventory, admin_inventory_form, admin_inventory_detail, admin_inventory_issue, admin_inventory_return, admin_inventory_history, admin_remove, admin_restore, admin_bulk_remove, admin_audit, admin_users, admin_user_new, admin_user_detail, account_password, account_profile, error, partials
+│   │   ├── templates/            setup, login, settings, imports, import_detail, inventory_list, inventory_detail, admin_inventory, admin_inventory_form, admin_inventory_detail, admin_inventory_issue, admin_inventory_return, admin_inventory_history, admin_remove, admin_restore, admin_bulk_remove, admin_audit, admin_users, admin_user_new, admin_user_detail, admin_opendkp_characters, account_password, account_profile, error, partials
 │   │   └── static/               app.css, setup.js, imports.js and admin_inventory.js
 │   └── platform/
 │       ├── config/
@@ -124,6 +128,9 @@ GuildBank/
 │       ├── discord/
 │       │   ├── client.go        OAuth2 token exchange, /users/@me and guild membership; bounded, fail-closed
 │       │   └── client_test.go   httptest coverage of credentials, parsing and errors
+│       ├── opendkp/
+│       │   ├── client.go        Bounded roster GET, conditionals, parsing and shape checks
+│       │   └── client_test.go   httptest coverage of status, shape and limit handling
 │       └── app/
 │           ├── app.go           Wiring, startup, graceful shutdown, store close
 │           └── app_test.go
@@ -159,8 +166,7 @@ Pure specification types shared across layers. Defines `SetupState`
 (unknown/pending/complete) per D-02 plus `User`, `Session`, `Setting`, logical
 `Item`/`ItemReference`, and the Phase 3 `ImportBatch`/`ImportRow`/`ImportLocation`/
 `ImportWarning`/commit contracts, sentinel errors and field validation errors. No
-I/O, no imports of other application packages. Public/manual inventory and general
-audit types arrive with their phases.
+I/O, no imports of other application packages. Inventory, request, movement, account-administration, Discord and OpenDKP roster contracts are present; the general audit-outbox type remains later-phase.
 
 ### `internal/service`
 
@@ -172,12 +178,12 @@ resolves an imported `EQUID` against Items and generates `GuildBankItems`
 metadata. Phase 3 adds the streaming import parser, location/Hoard normalization
 (PD3-01), natural sort keys, metadata-aware staging, full-replacement selection,
 unit-aware summaries, spell aggregation and atomic commit planning
-(PD3-03/PD3-04/PD3-14). The package never imports a repository: concrete stores
+(PD3-03/PD3-04/PD3-14). It also owns account administration, character names, Discord linking/sign-in, requests, partial issuance, and the OpenDKP `RosterService`: cached suggestions, TTL/backoff/single-flight refresh, atomic snapshot replacement and joined roster reads. The package never imports a repository: concrete stores
 are injected by `platform/app` through the interfaces declared here.
 
 ### `internal/repository/sqlite`
 
-Owns `/config/guildbank.db` (application data: Users, Settings, Sessions). It
+Owns `/config/guildbank.db` (application data: Users, Settings, Sessions, UserCharacters and the OpenDKP roster cache). It
 opens the file, creates the parent directory, applies `busy_timeout(5000)`,
 `journal_mode(WAL)`, `synchronous(NORMAL)` and `foreign_keys(1)`, caps the pool
 at one connection to avoid writer contention (IC-08), runs forward-only
@@ -186,7 +192,7 @@ the WAL on `Close`.
 
 `0001_phase1.sql` creates the Phase 1 tables and seeds the documented settings.
 `CompleteSetup` inserts the first administrator and every wizard setting in one
-transaction; the administrator row is the D-02 switch. A missing `Users` table
+transaction; the administrator row is the D-02 switch. `0003` adds Discord and character-profile storage, `0004`/`0005` add account status and password capability, and `0006_opendkp_roster.sql` adds the roster cache, its sync row and the three OpenDKP settings. A missing `Users` table
 after migration is treated as corruption: `SetupStatus` fails closed instead of
 offering setup.
 
@@ -224,7 +230,7 @@ write method. `admin_backfill.go` repairs missing derived locations at startup;
 `spell_metadata_backfill.go` repairs the class/race strings of spell rows written
 before the DEFECT-01 commit fix, under its own advisory lock. `errors.go`
 classifies deadlocks and unavailable
-store errors for the service layer.
+store errors for the service layer. `characters.go` owns the account-scoped `UserCharacters` CRUD and its uniqueness/cap rules; `opendkp_characters.go` owns the claim-excluded name query, the atomic roster/sync swap, the diagnostic row and the joined claim/Discord projection used by the Officer page.
 
 ### `internal/api`
 
@@ -236,9 +242,10 @@ role gate → CSRF. JSON
 errors use `{"error":{"code","message","fields","request_id"}}`. Setup and
 login HTML forms post to the same REST handlers as JSON clients; POST settings
 is a thin HTML adapter for PUT. P2 adds the account surface: the `member` group
-owns `GET /account/password` and `POST /api/v1/auth/password`, and the `admin`
-group owns `/admin/users`, `/admin/users/new`, `/admin/users/:id` plus the
-`/api/v1/users` JSON API. `users.go` holds both the pages and the REST handlers,
+owns `GET /account/password` and `POST /api/v1/auth/password`; the `officer` group
+owns `/admin/users`, `/admin/users/new`, `/admin/users/:id` plus the
+`/api/v1/users` JSON API, with a service/store rank ceiling; the `admin` group
+keeps settings and cross-account character-name removal. `users.go` holds both the pages and the REST handlers,
 so a form and an API client share one service path. Phase 3 adds the admin-only import routes for
 upload, history, detail, locations, rows, row IDs, selection, summary and commit.
 The multipart upload uses the path-aware body limit and multipart CSRF support;
@@ -249,7 +256,12 @@ inventory group: `/`, `/inventory/:id`, `/api/v1/items` and
 `inventory.go` owns query parsing, explicit JSON DTOs, HTML view models,
 pagination/sort link rebuilding, a five-second read deadline and 404/422/503
 mapping. Authentication may change only navigation; it never changes the item
-payload.
+payload. The `officer` group also owns `GET /admin/opendkp/characters` and
+`POST /admin/opendkp/characters/refresh`, implemented by `roster_pages.go`. The
+page reads the cache and joins claims/Discord; the refresh action shares
+`refreshRosterOutcome` with the Administrator-only `/admin/settings/opendkp/refresh`.
+Profile suggestions are added by `profile.go`; `settings.go` renders the
+roster diagnostics and Administrator refresh control.
 
 ### `internal/web`
 
@@ -262,7 +274,11 @@ location toggles, debounced selection saves and commit. Phase 4 replaces the
 placeholder home page with the public inventory list and adds the item-detail
 template; both are full-page, JavaScript-free renders with the same embedded
 CSS. No CDN is used. Bootstrap/HTMX adoption remains a recorded decision
-(PD-12); the import UI deliberately uses vanilla `fetch` (PD3-09).
+(PD-12); the import UI deliberately uses vanilla `fetch` (PD3-09). The profile
+template adds the conditional OpenDKP `<datalist>`; `admin_opendkp_characters.html`
+renders the cached roster with search/filter/sort controls, summary and refresh
+form, and `admin_home.html` links to it. No OpenDKP JavaScript or CSS asset is
+introduced.
 
 ### `internal/platform/config`
 
@@ -288,7 +304,9 @@ seconds, checkpoints SQLite and closes both pools. A MariaDB failure is logged
 and surfaced through `/readyz` rather than preventing startup. A configured
 MariaDB store is migrated at startup (fatal on migration failure) and interrupted
 `Processing` batches are recovered; the pool is not Settings-backed or
-hot-swappable in Phase 3 (PD-18).
+hot-swappable in Phase 3 (PD-18). The composition root also builds the bounded
+OpenDKP client and `RosterService`; no refresh goroutine starts until a profile
+read or operator action asks for one.
 
 ## 3. Request and startup flow
 
@@ -309,7 +327,8 @@ main
      ├─ mariadb.BackfillSpellMetadata ── repair pre-DEFECT-01 spell class/race strings
      ├─ [optional -consolidate-items] mariadb.ConsolidateItemStacks ── QTY-09 then exit
      ├─ service.NewHealthService(sqlite, setup, mariadb)
-     ├─ setup/auth/settings/import services + hourly session purge
+     ├─ setup/auth/settings/import/movement/request/roster services + hourly session purge
+     ├─ opendkp.NewClient ── bounded roster GET, wired to RosterService (lazy refresh)
      ├─ api.NewRouter(setup gate -> public CSRF or session -> CSRF -> admin)
      └─ http.Server.ListenAndServe
          └─ on SIGTERM: Shutdown(10s) -> sqlite wal_checkpoint(TRUNCATE) -> close
@@ -413,12 +432,17 @@ Phase 4 adds `domain/inventory.go`, `service/inventory.go`,
 `repository/mariadb/inventory.go`, `api/inventory.go`, the two public templates,
 `0002_public_inventory_indexes.sql`, the opt-in 250k/1M performance test and
 public contract/security tests. It exposes active `GuildBankItems` records
-anonymously without changing the Phase 3 write model.
+anonymously without changing the Phase 3 write model. The OpenDKP slice adds
+`domain/opendkp.go`, `service/opendkp.go`, `platform/opendkp/client.go`,
+`repository/sqlite/opendkp_characters.go`, SQLite migration
+`0006_opendkp_roster.sql`, `api/roster_pages.go`, the profile suggestions and
+settings diagnostics, `admin_opendkp_characters.html` and the Administration
+card. It adds no MariaDB migration, no scheduled ticker and no `/readyz` check.
 
-Deliberately absent: user management, general audit/outbox, manual inventory
-CRUD, admin inventory grid/DTO, dashboard, location/availability filtering,
-HTTP item-metadata routes, in-app anonymous rate limiting, Phase 5 date-window
-write validation, and Settings-backed MariaDB pool adoption.
+Deliberately absent: the general audit outbox/taxonomy, dashboard, OpenDKP
+suggestions on the public request form, roster pagination or reconciliation
+reporting, HTTP item-metadata routes, in-app anonymous rate limiting and
+Settings-backed MariaDB pool adoption.
 
 Remaining limitations: if MariaDB is configured but unreachable at startup,
 `/readyz` keeps reporting the startup error until the process is restarted;
@@ -441,6 +465,7 @@ toolchain.
 | `go test ./...` | Pass (config, logging, app, sqlite, mariadb, service, api, web; the live integration package is skipped without opt-in settings) |
 | Migration tests | Fresh DB reaches `user_version=1`; tables/seeds present; rerun idempotent; newer schema refused; failed setup transaction rolls back |
 | Service tests | bcrypt round trip/policy, setup atomicity, DB-failure no-write, login parity, fifth-failure `429`, session validity during inactivity, absolute-lifetime expiry, disabled revocation, logout/revoke-all, settings validation, class/race decoder fixtures and undefined-high-bit warnings |
+| OpenDKP roster tests | Migration `0006` tables/seeds/survivors; NOCASE uniqueness and singleton sync row; claim-excluded names and joined claim/Discord rows; client 200/304/error/limit/shape handling; TTL, single-flight, backoff, manual throttle and atomic swap; profile datalist presence/absence; settings diagnostics; character-list authorization/search/filter/sort/summary/refresh notices and claim-message text |
 | Item metadata tests | Found EQUIDs use source `Name` and decoded strings; absent EQUIDs preserve imported name, blank class/race, set `MetadataMissing`, and emit one `metadata_missing` warning; batch order, validation, source errors and warning propagation covered |
 | Repository mapping tests | `items.id/name/classes/races` → `EQUID/Name/ClassList/RaceList`, blank masks → 0, malformed masks rejected, missing row → `domain.ErrNotFound` |
 | Repository batch/page tests | Duplicate EQUIDs collapsed; invalid page sizes rejected; repository source contains no write statement |

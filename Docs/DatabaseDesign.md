@@ -5,18 +5,18 @@
 | Document ID | DD-001 |
 | Source specification | `Design.md` v1.6.1 (authoritative; body L1–L854, decisions L855–L1161, amendments AM-01–AM-05 at L1163–L1263, informational status at L1265–L1274) |
 | Review date | 2026-11-20 |
-| Revision | 1.4 — 2026-11-22, implementation status aligned with PD4-01–PD4-17 and migration `0002_public_inventory_indexes` |
-| Companion documents | `ArchitectureReview.md`, `ImplementationPlan.md`, `ProjectStatus.md`, `Phase3ImplementationPlan.md`, `Phase4ImplementationPlan.md`, `Phase4Validation.md` |
+| Revision | 1.5 — 2026-11-29, adds the implemented SQLite OpenDKP roster cache and sync row |
+| Companion documents | `ArchitectureReview.md`, `ImplementationPlan.md`, `ProjectStatus.md`, `Phase3ImplementationPlan.md`, `Phase4ImplementationPlan.md`, `Phase4Validation.md`, `OpenDKPCharacterSyncDesign.md` |
 | Scope | Logical and physical schema for the SQLite application store and the MariaDB guild store |
-| Implementation status | SQLite §§3.1–3.3 and MariaDB §§4.1–4.5 are implemented for Phases 1–4; migrations `0001_guild_store` and `0002_public_inventory_indexes` are applied; §3.4 `AuditOutbox` and the general audit UI remain later-phase work |
+| Implementation status | SQLite §§3.1–3.3 and MariaDB §§4.1–4.5 are implemented for Phases 1–5; SQLite migrations through `0006_opendkp_roster` and guild migrations through `0006_inventory_movement` are applied; §3.4 `AuditOutbox` and the general audit UI remain later-phase work |
 
-This document is an implementation-ready data design derived from `Design.md`. Columns marked **SPEC** are mandated by the specification; columns marked **SPEC-V1.6** are mandated by decisions D-01–D-13; columns marked **SPEC-V1.6.1** are mandated by amendments AM-01–AM-05. Columns, tables, constraints and indexes marked **PROPOSED** are engineering additions required to make the specification implementable; each is cross-referenced to a finding in `ArchitectureReview.md`. The additions used by Phases 1–3 were approved through PD-10–PD-20 and PD3-01–PD3-14 and are implemented in the migrations; remaining proposals such as `AuditOutbox` await a later phase. v1.6.1 resolves the two conflicts this design previously recorded (the `-1` sentinel and the sample path), so the physical model now conforms to the specification without a blocking deviation.
+This document is an implementation-ready data design derived from `Design.md`. Columns marked **SPEC** are mandated by the specification; columns marked **SPEC-V1.6** are mandated by decisions D-01–D-13; columns marked **SPEC-V1.6.1** are mandated by amendments AM-01–AM-05. Columns, tables, constraints and indexes marked **PROPOSED** are engineering additions required to make the specification implementable; each is cross-referenced to a finding in `ArchitectureReview.md`. The additions used by Phases 1–5 and the OpenDKP roster slice were approved through PD-10–PD-20, PD3-01–PD3-14, PD4-01–PD4-17, PD5-01–PD5-40 and the OpenDKP owner decisions, and are implemented in the migrations; remaining proposals such as `AuditOutbox` await a later phase. v1.6.1 resolves the two conflicts this design previously recorded (the `-1` sentinel and the sample path), so the physical model now conforms to the specification without a blocking deviation.
 
 ---
 
 ## 1. Modeling principles
 
-1. **Two stores, one owner each.** SQLite owns identity, configuration and sessions. MariaDB owns items, inventory, imports and audit. No repository spans both stores (AR §3.1). This separation is confirmed by D-13 and is not negotiable in v1.
+1. **Two stores, one owner each.** SQLite owns identity, configuration, sessions, character profiles/claims and the disposable OpenDKP roster cache. MariaDB owns items, inventory, imports and audit. No repository spans both stores (AR §3.1). This separation is confirmed by D-13 and is not negotiable in v1.
 2. **Inventory is append-only in practice.** `GuildBankItems` rows are never physically deleted (L368); removal sets `DeletedFg = 1` and updates `ModAt`/`ModBy`.
 3. **`Items` is externally owned and read-only.** The application only reads it (L242–L244). Runtime grants must enforce this (SR-13).
 4. **Derived values are stored deliberately.** `Name`, `ClassString`, `RaceString`, `DateOpen`, `DateBazaar` are copied at creation (L280–L330, L846–L848). Consequence: changes in `Items` or settings do not retroactively alter inventory rows (DC-06).
@@ -39,6 +39,9 @@ This document is an implementation-ready data design derived from `Design.md`. C
 | SQLite | `Users` | Application | Read/Write | L166–L181 |
 | SQLite | `Settings` | Application | Read/Write | L190–L214 |
 | SQLite | `Sessions` | Application | Read/Write | L216–L227; D-09 (L1066–L1082) |
+| SQLite | `UserCharacters` | Application | Read/Write; owner-scoped | P3 profile design (D1–D4); implemented |
+| SQLite | `OpenDkpRoster` | Application | Refresh/read cache | `OpenDKPCharacterSyncDesign.md` §2, §9; implemented |
+| SQLite | `OpenDkpRosterSync` | Application | Read/Write singleton | `OpenDKPCharacterSyncDesign.md` §7, §9; implemented |
 | SQLite | `AuditOutbox` **PROPOSED (later phase)** | Application | Read/Write | DC-03 |
 | MariaDB | `Items` | External loader | **Read only** (PD-19; production grant pending E-01) | L233–L259 |
 | MariaDB | `GuildBankItems` | Application | Insert/Update (no delete); implemented | L261–L374 |
@@ -124,9 +127,59 @@ CREATE INDEX ix_user_characters_user ON UserCharacters (UserID);
 **Notes**
 - Names are 3–15 ASCII letters (`domain.ValidateCharacterName`); the cap is 10 per account.
 - `COLLATE NOCASE` matches the ASCII name alphabet, so `Icefear` and `icefear` collide.
-- The unique index is the authority on duplicates; the add is rejected with `409` and a `characterName` field message.
+- The unique index is the authority on duplicates; the add is rejected with `409` and a `characterName` field message that names the attempted character without disclosing its owner.
 - Deleting an account cascades its names. Requests will keep their own `RequesterName` snapshot, so history survives a removal.
 - Administrators may remove a name from any account (D4) but can never transfer ownership.
+
+### 3.1.2 `OpenDkpRoster` **IMPLEMENTED (0006)**
+
+The disposable cache filled by a successful OpenDKP refresh. It is read for
+profile suggestions and for the Officer character list, and is never joined to
+`Users` for an authorization decision.
+
+```sql
+CREATE TABLE OpenDkpRoster (
+    CharacterName      TEXT    NOT NULL COLLATE NOCASE PRIMARY KEY,
+    OpenDkpCharacterId INTEGER NULL,
+    ClassName          TEXT    NULL,          -- display-only, bounded by the client
+    Level              INTEGER NULL,          -- display-only; deliberately no CHECK
+    RankLabel          TEXT    NULL           -- opaque display string; never mapped to Role
+);
+```
+
+**Notes**
+- `CharacterName COLLATE NOCASE` is the primary key, so case variants are one row and `ORDER BY CharacterName` is index-assisted. This mirrors `ux_user_characters_name`.
+- The OpenDKP `User` handle is deliberately not stored; the cache is not an account directory.
+- `OpenDkpCharacterId`, `ClassName`, `Level` and `RankLabel` are nullable display/diagnostic fields. `Level` has no cap because EverQuest raises it; the client normalises implausible values to `NULL`.
+- The table is replaced wholesale in one transaction by a successful refresh. A failed or shape-invalid response leaves the previous snapshot in place.
+- No index is added beyond the primary key. Profile suggestion rendering is disabled above 5,000 names; the cache itself is bounded by the refresh client's 20,000-record cap.
+
+### 3.1.3 `OpenDkpRosterSync` **IMPLEMENTED (0006)**
+
+The single diagnostics row read by `/admin/settings` and the character-list summary.
+A seeded row means a fresh install reports “never refreshed” without an `ErrNoRows` branch.
+
+```sql
+CREATE TABLE OpenDkpRosterSync (
+    SingletonId    INTEGER PRIMARY KEY CHECK (SingletonId = 1),
+    LastAttemptAt  TEXT    NULL,
+    LastSuccessAt  TEXT    NULL,
+    CharacterCount INTEGER NOT NULL DEFAULT 0,  -- rows actually inserted
+    SkippedCount   INTEGER NOT NULL DEFAULT 0,  -- names rejected by the character rule
+    DuplicateCount INTEGER NOT NULL DEFAULT 0,  -- case-duplicates ignored at swap
+    LastErrorCode  TEXT    NULL,                -- bounded code; never provider text
+    LastErrorAt    TEXT    NULL,
+    SourceUrl      TEXT    NULL,                -- URL that produced the snapshot
+    ETag           TEXT    NULL                 -- conditional-request token
+);
+INSERT INTO OpenDkpRosterSync (SingletonId) VALUES (1);
+```
+
+**Notes**
+- Timestamps are UTC `RFC3339Nano` text, matching the other SQLite tables.
+- A successful `200` writes the whole row and clears the error fields; a `304` updates only `LastAttemptAt`/`LastSuccessAt`; a failure updates the attempt/error columns and never changes `CharacterCount`, `ETag` or the roster.
+- `SourceUrl` preserves attribution if the configured URL later changes. `ETag` enables a free `304` refresh.
+- The table is cache telemetry only: it is not audited, does not affect `/readyz`, and can be rebuilt by one refresh.
 
 ### 3.2 `Settings`
 
@@ -168,8 +221,13 @@ Seed rows (idempotent `INSERT ... ON CONFLICT(SettingKey) DO NOTHING`):
 | `DiscordClientId` | *(empty)* | string | no | 15–25 digits (Discord snowflake) |
 | `DiscordClientSecret` | *(empty)* | secret | **yes** | 1–200 bytes; blank keeps the stored value |
 | `DiscordGuildId` | *(empty)* | string | no | optional 15–25 digits; when set, membership is checked at link time |
+| `OpenDkpEnabled` | `false` | boolean | no | `true`/`false`; suggestions off by default and never restrict manual names |
+| `OpenDkpRosterUrl` | `https://api.opendkp.com/clients/aeternus/characters` | url | no | HTTPS only, host required, no credentials or fragment; blank disables refresh |
+| `OpenDkpRosterRefreshHours` | `24` | integer | no | `1–168` hours; lazy background refresh interval |
 
 **Discord linking and sign-in settings (P3 Phases B–C).** Linking is off until an Administrator enables it and supplies all four values; an incomplete configuration renders as "not available" rather than failing requests. The client secret follows the same blank-means-keep rule as `MariaDbPassword`, so the settings form never round-trips it. `PublicBaseUrl` is deliberately origin-only because both callback paths are fixed (`/account/discord/callback` for linking and `/auth/discord/callback` for sign-in) and both are registered in the Discord developer portal. Discord sign-in is an alternative credential for an existing, already-linked account: it creates no user, and an unlinked Discord identity is refused without touching any row.
+
+**OpenDKP settings.** The three keys are seeded by `0006_opendkp_roster.sql` and use the existing `boolean`, `url` and `integer` types, so no schema relaxation is needed. `OpenDkpEnabled=false` is the safe default: no query, network call, extra HTML or log line occurs until an Administrator enables the feature and supplies a valid HTTPS URL. The URL may be blank, which also disables refresh. `OpenDkpRosterRefreshHours` is read on every refresh decision, so changing it takes effect without a restart. The default URL embeds the guild slug as a default only; it is not hard-coded behaviour.
 
 **Secret storage limitation.** SQLite offers no native secret protection. Options: (a) rely on `/config` volume permissions and document the trust boundary; (b) encrypt `SettingValue` with a key injected via environment or stored outside the volume. Encryption with a key stored beside the ciphertext adds little. The chosen approach must be recorded in the specification (SR-02, E-11). Regardless, `GET /api/settings` must never return `IsSecret = 1` values (MR-09).
 
@@ -231,7 +289,7 @@ Drain policy: on startup and after each settings/user write, insert pending payl
 
 ### 3.5 SQLite schema version
 
-Use `PRAGMA user_version` for forward-only migrations (IC-05). Each migration increments it once. Startup refuses to run when the file version is newer than the binary. Setup mode exists only while the `Users` table contains no administrator (D-02); file presence and `SetupComplete` are not gates, and `SetupComplete` remains a cache/telemetry flag. If `Users` is missing or unreadable, startup fails closed with a recovery instruction rather than offering setup, because an absent table is a corruption/upgrade fault, not a first run (DC-24).
+Use `PRAGMA user_version` for forward-only migrations (IC-05). The current schema version is `6` (`0006_opendkp_roster.sql`), which is additive over `0005_password_capability.sql`. Each migration increments it once. Startup refuses to run when the file version is newer than the binary. Setup mode exists only while the `Users` table contains no administrator (D-02); file presence and `SetupComplete` are not gates, and `SetupComplete` remains a cache/telemetry flag. If `Users` is missing or unreadable, startup fails closed with a recovery instruction rather than offering setup, because an absent table is a corruption/upgrade fault, not a first run (DC-24).
 
 ---
 
@@ -544,6 +602,9 @@ ALTER TABLE InventoryMovement
 ```
 SQLite (guildbank.db)
   Users 1 ──── n Sessions            (FK, ON DELETE CASCADE)
+  Users 1 ──── n UserCharacters      (FK, ON DELETE CASCADE)
+  OpenDkpRoster                      (standalone cache; no FK)
+  OpenDkpRosterSync                  (singleton diagnostics row)
   Users 1 ──── n AuditOutbox         (logical: UserID/UserName in payload)
 
 MariaDB (GuildBank)
@@ -558,6 +619,9 @@ MariaDB (GuildBank)
 | Relationship | Enforced by | Cross-store? | Notes |
 |---|---|---|---|
 | `Sessions.UserID → Users.UserID` | SQLite FK | No | Cascade only for physical user deletion, which is not a supported flow |
+| `UserCharacters.UserID → Users.UserID` | SQLite FK | No | Cascade on physical deletion; names are globally unique and owner-scoped for reads/removal |
+| `OpenDkpRoster.CharacterName` → `UserCharacters.CharacterName` | Application join only (`LEFT JOIN`, NOCASE) | No | Read-only claim mapping for suggestions/character list; no FK, ownership, or authorization rule |
+| `OpenDkpRosterSync` | None | No | Single row (`SingletonId = 1`); cache diagnostics only |
 | `GuildBankItems.EQUID → Items.ID` | Logical reference (no physical FK) | No | AM-01 preserves the imported id and relaxes FK enforcement; the service validates when `Items` has the row |
 | `ImportList.ImportBatchID → ImportBatch.ImportBatchID` | MariaDB FK | No | `RESTRICT` preserves history; batches are never deleted |
 | `GuildBankItems.ModBy(UserID)` → `Users.UserID` | Application only | **Yes** | Store username snapshot + numeric ID; validate on write (DC-07) |
@@ -783,7 +847,7 @@ COMMIT;
 
 | Store | Mechanism | Rules |
 |---|---|---|
-| SQLite | `PRAGMA user_version` + embedded ordered migrations | Forward-only; each migration runs in a transaction; startup refuses `user_version > binary version`; backup the file before migrating |
+| SQLite | `PRAGMA user_version` + embedded ordered migrations (current: `0006_opendkp_roster`) | Forward-only; each migration runs in a transaction; startup refuses `user_version > binary version`; backup the file before migrating |
 | MariaDB | `schema_migrations (Version VARCHAR(32) PRIMARY KEY, AppliedAt DATETIME(6) NOT NULL)` **IMPLEMENTED** | Forward-only; per-database advisory lock (`GET_LOCK`) around migration; lexical downgrade guard; fatal startup on migration failure (PD3-10); the version is the embedded file name without `.sql`, so a name longer than 32 characters is rejected before any statement executes |
 | `Items` | Out-of-band loader | Not managed by application migrations; version/compatibility documented separately (MR-05) |
 
@@ -990,7 +1054,7 @@ Service-level rules that cannot be expressed as DDL: item identity is `Items.ID`
 
 | Spec area | Schema section | Status |
 |---|---|---|
-| SQLite tables (L166–L231) | §3.1–§3.3 | **Implemented** for Phase 1; `TokenHash` specified; `AuditOutbox` remains later-phase |
+| SQLite application tables (L166–L231) plus profile/roster additions | §3.1–§3.3 | **Implemented** through `0006_opendkp_roster`; `TokenHash` specified; `AuditOutbox` remains later-phase |
 | `Items` (L233–L259) | §4.1 | Identity fixed (D-01) and read-only mapping implemented (PD-19); provisioning and production grants remain open (MR-21/E-01) |
 | `GuildBankItems` (L261–L374) | §4.2 | **Implemented**; D-06/D-07 rules encoded; AM-01/AM-02 missing-metadata fields specified |
 | `ImportBatch` (L531–L549) | §4.3 | **Implemented**; failure, hash and observability fields approved |
