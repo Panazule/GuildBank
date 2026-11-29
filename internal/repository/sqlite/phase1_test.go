@@ -203,8 +203,13 @@ func TestUsersAndSessionsRoundTrip(t *testing.T) {
 	if found.ID != session.ID || found.User.UserName != "Keeper" || found.TokenHash != "hash-value" {
 		t.Fatalf("session = %+v", found)
 	}
-	if err := store.TouchSession(ctx, session.ID, now.Add(time.Minute), now.Add(31*time.Minute)); err != nil {
-		t.Fatalf("TouchSession: %v", err)
+	// ExpiresAt is the retained idle column: a past value there must not purge
+	// a live session, because only the absolute lifetime expires one.
+	if n, err := store.DeleteExpiredSessions(ctx, now.Add(time.Hour)); err != nil || n != 0 {
+		t.Fatalf("DeleteExpiredSessions before the absolute lifetime = %d, %v", n, err)
+	}
+	if _, err := store.FindSessionByTokenHash(ctx, "hash-value"); err != nil {
+		t.Fatalf("session purged by the legacy idle column: %v", err)
 	}
 	if n, err := store.DeleteExpiredSessions(ctx, now.Add(9*time.Hour)); err != nil || n != 1 {
 		t.Fatalf("DeleteExpiredSessions = %d, %v", n, err)

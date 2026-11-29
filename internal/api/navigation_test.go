@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -76,6 +78,13 @@ func TestAdministratorNavigationAndSettingsPage(t *testing.T) {
 			t.Fatalf("settings page missing %q\n%s", want, body)
 		}
 	}
+	// The idle timeout is retained as a setting but is neither displayed nor
+	// used: the absolute lifetime is the sole session-expiration policy.
+	for _, unwanted := range []string{`Session idle timeout`, `name="SessionIdleMinutes"`} {
+		if bytes.Contains(body, []byte(unwanted)) {
+			t.Fatalf("settings page still renders %q\n%s", unwanted, body)
+		}
+	}
 	if bytes.Contains(body, []byte("1–168")) {
 		t.Fatalf("settings page still advertises the retired hour-based range\n%s", body)
 	}
@@ -98,5 +107,34 @@ func TestAdministratorNavigationAndSettingsPage(t *testing.T) {
 	noticeResp, noticeBody := h.request(http.MethodGet, "/admin/settings?saved=1", "", nil, "text/html")
 	if noticeResp.StatusCode != http.StatusOK || !bytes.Contains(noticeBody, []byte("Settings saved.")) {
 		t.Fatalf("saved notice = %d: %s", noticeResp.StatusCode, noticeBody)
+	}
+}
+
+// TestSettingsFormCannotWriteRetiredIdleTimeout pins the compatibility rule:
+// the SessionIdleMinutes row survives untouched, but the Settings page no
+// longer renders it, so a submitted value is ignored while other fields save.
+func TestSettingsFormCannotWriteRetiredIdleTimeout(t *testing.T) {
+	h := newHarness(t, false)
+	h.completeSetup()
+
+	form := url.Values{
+		"csrf_token":           {h.csrf()},
+		"GuildName":            {"Renamed"},
+		"SessionIdleMinutes":   {"5"},
+		"SessionAbsoluteHours": {"8"},
+	}
+	resp, body := h.requestForm(http.MethodPost, "/api/v1/settings", "", form, "text/html")
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("POST /api/v1/settings = %d: %s", resp.StatusCode, body)
+	}
+	rows, err := h.store.ListSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := settingsValue(rows, "GuildName"); v != "Renamed" {
+		t.Fatalf("GuildName = %q, want Renamed", v)
+	}
+	if v, _ := settingsValue(rows, "SessionIdleMinutes"); v != "30" {
+		t.Fatalf("SessionIdleMinutes = %q, want the retained seeded value 30", v)
 	}
 }

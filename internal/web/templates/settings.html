@@ -23,8 +23,6 @@
           <input name="{{.Key}}" value="{{index $.Form .Key}}" type="number" min="0" max="3650">
         {{else if eq .Key "MariaDbPort"}}
           <input name="{{.Key}}" value="{{index $.Form .Key}}" type="number" min="1" max="65535">
-        {{else if eq .Key "SessionIdleMinutes"}}
-          <input name="{{.Key}}" value="{{index $.Form .Key}}" type="number" min="5" max="1440">
         {{else if eq .Key "SessionAbsoluteHours"}}
           <input name="{{.Key}}" value="{{index $.Form .Key}}" type="number" min="1" max="730">
         {{else if eq .Key "EQResourceBaseUrl"}}

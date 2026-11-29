@@ -86,13 +86,13 @@ therefore deferred with the audit recorder.
 | SQLite migration framework and Phase 1 schema | Complete | `migrations/0001_phase1.sql`; `Migrate` uses `PRAGMA user_version=1`; newer schemas refused; atomic migration and setup transactions tested |
 | Users table | Complete | DDL per DD §3.1; case-insensitive unique username; Admin-only access; `DisabledFg`; `LastLogin`; bcrypt hash length 60 verified live |
 | Settings table | Complete | Typed/secret columns, seeded defaults, MariaDB keys, session policy; read/update validation and atomic upsert |
-| Sessions table | Complete | Distinct `SessionID`/`TokenHash`, idle and absolute expiry, revocation/purge; raw tokens never stored (live `TokenHash` length 64) |
+| Sessions table | Complete | Distinct `SessionID`/`TokenHash`, absolute expiry and revocation/purge; raw tokens never stored (live `TokenHash` length 64) |
 | Setup wizard | Complete | Four steps; admin/guild/database validation; connection test; single atomic commit; `410` after completion; no partial admin |
 | Administrator creation | Complete | `SetupService.Complete` hashes password, commits admin + settings, issues a session |
 | bcrypt password hashing | Complete | `golang.org/x/crypto/bcrypt` cost 10; round-trip and timing-equalizer tests |
 | Login | Complete | Generic failure for unknown/wrong/disabled; `LastLogin`; fifth failure `429`; `HttpOnly` `SameSite=Lax` cookie |
 | Logout | Complete | Revokes the row, clears cookie, CSRF-protected; live `204` then `401` |
-| Session management | Complete | 32-byte token, SHA-256 hash, 30-min idle / 8-day absolute (setting stored in days, 1–730), one-minute touch throttle, hourly purge, disable check per request |
+| Session management | Complete | 32-byte token, SHA-256 hash, 8-day absolute lifetime (setting stored in days, 1–730) as the sole timed expiry; no idle timeout or sliding refresh, hourly purge, disable check per request |
 | Authentication middleware | Complete | Default-deny admin group; API `401`, HTML redirect; admin-only access |
 | Settings persistence | Complete | Admin UI + `GET/PUT` API; secrets redacted; blank MariaDB password preserves the stored secret; invalid values `422` |
 | CSRF | Complete | Signed double-submit cookie; login, setup and every write; `403` without a token |
@@ -761,7 +761,7 @@ No requirement is classed **Missing** after v1.6.1. The former contradictions ar
 | E-05 | Spell merge provenance/concurrency | **Resolved for imports; later phases TBD** | PD3-03/PD3-04: active targets only, aggregate by EQUID, lowest active ID, advisory lock; PD3-14 writes `ITEM_UPDATED` provenance |
 | E-06 | Unknown location patterns/vocabulary | **Resolved for imports and admin writes** | PD3-01: equipment/blank/unknown → `Unspecified` with warnings; all `Hoard<n>` → `Hoard` (AM-04); PD5 shared normalization adds `location_unrecognized` for admin writes; IMP-01 ignores nested-slot contents before staging; IMP-02 presents `Unspecified` as "Other (not a bank location)" without changing the stored value |
 | E-07 | Authorization matrix/projections | Partial | Admin-only routes enforced (setup/auth/settings/imports/inventory/audit); public inventory projection implemented in Phase 4; the user-management routes remain a later phase |
-| E-08 | Session lifecycle | **Implemented; approved as PD-15** | 8-day absolute default (`SessionAbsoluteHours` is read as days, 1–730), 30 min idle, sliding refresh, purge; lifecycle review may refine values |
+| E-08 | Session lifecycle | **Implemented; approved as PD-15** | 8-day absolute default (`SessionAbsoluteHours` is read as days, 1–730) as the sole timed expiry; inactivity never ends a session; purge of absolutely-expired rows |
 | E-09 | Audit taxonomy closure | Partial | Import and inventory-admin subsets closed by PD3-14/PD5 (`IMPORT_CREATED`, `IMPORT_COMMITTED`, `ITEM_CREATED`, `ITEM_UPDATED`, `ITEM_REMOVED`) with a filterable viewer; IMP-01 adds `ignoredRows` to `IMPORT_CREATED`; AI-01/AI-02 reuse the existing event types (one `ITEM_REMOVED` per bulk record; `ITEM_UPDATED` + `ITEM_REMOVED` for a combined edit/remove); general taxonomy/`AuditOutbox` open |
 | E-10 | Date comparison semantics | **Resolved by PD-11/PD4-11/PD5-27/PD5-40** | UTC date boundaries; `DateOpen <= today < DateBazaar` means open and `today >= DateBazaar` means bazaar (both thresholds inclusive, PD5-40); `DateOpen <= DateBazaar` enforced for all new admin writes |
 | E-11 | Settings validation/secrets | **Implemented; PD-11/PD-18 approved** | Typed settings, redaction, volume-permission reliance; secret-at-rest review remains |
@@ -1035,7 +1035,7 @@ A linked account may now sign in with either its username and password **or** Di
 | Start endpoint | `GET /auth/discord` is public, mints a state scoped `login`, and redirects to Discord with the **separate** redirect URI `…/auth/discord/callback`. An existing valid session short-circuits to its normal destination instead of starting a second credential flow |
 | Callback | `GET /auth/discord/callback` verifies the state cookie (double submit), the signature, the `login` scope, the 10-minute expiry and the embedded `next`. Every outcome is a `303` with fixed text; no provider message is reflected |
 | Account resolution | `UserByDiscordID` looks up the owning account. `NotFound` and `DisabledFg` both return the single neutral `ErrUnauthorized`, so an attacker cannot tell "not linked" from "disabled", and no row is created or modified |
-| Session creation | `DiscordService` holds a `SessionIssuer` (`AuthService.IssueSession`), so the session comes from the same code path as a password login: same idle/absolute policy, same `DisabledFg` re-check, same `LastLogin` and audit-time semantics. The cookie and CSRF rotation mirror `authHandler.establish` |
+| Session creation | `DiscordService` holds a `SessionIssuer` (`AuthService.IssueSession`), so the session comes from the same code path as a password login: same absolute-lifetime policy, same `DisabledFg` re-check, same `LastLogin` and audit-time semantics. The cookie and CSRF rotation mirror `authHandler.establish` |
 | Redirect handling | `next` is signed inside the state, re-validated with `safeNext`, and still passes `authorizedNext` (so a Member asking for `/admin/users` lands on the inventory page). Failure notices preserve `next` for a retry |
 | MustChangePassword | Checked immediately after the session is written, before any destination: a flagged account goes to `/account/password` and stays confined there |
 | Rate limiting | A dedicated limiter keyed by client address, 10 failures per 15 minutes, returning `notice=discord-rate`. Successes reset it; a failure never issues a session. This bounds outbound provider calls without affecting the password limiter |

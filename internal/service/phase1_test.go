@@ -78,7 +78,6 @@ type fakeSessions struct {
 	byHash  map[string]domain.Session
 	created []domain.Session
 	deleted []string
-	touched []string
 }
 
 func newFakeSessions() *fakeSessions {
@@ -97,17 +96,6 @@ func (f *fakeSessions) FindSessionByTokenHash(_ context.Context, hash string) (d
 		return domain.Session{}, domain.ErrNotFound
 	}
 	return s, nil
-}
-
-func (f *fakeSessions) TouchSession(_ context.Context, id string, at, expires time.Time) error {
-	f.touched = append(f.touched, id)
-	for hash, s := range f.byHash {
-		if s.ID == id {
-			s.LastAccessed, s.ExpiresAt = at, expires
-			f.byHash[hash] = s
-		}
-	}
-	return nil
 }
 
 func (f *fakeSessions) DeleteSession(_ context.Context, hash string) error {
@@ -130,7 +118,9 @@ func (f *fakeSessions) DeleteSessionsForUser(_ context.Context, userID int64) (i
 func (f *fakeSessions) DeleteExpiredSessions(_ context.Context, now time.Time) (int64, error) {
 	var n int64
 	for hash, s := range f.byHash {
-		if !now.Before(s.ExpiresAt) || !now.Before(s.AbsoluteExpiresAt) {
+		// Only the absolute lifetime expires a session; the legacy ExpiresAt
+		// (idle) column is ignored.
+		if !now.Before(s.AbsoluteExpiresAt) {
 			delete(f.byHash, hash)
 			n++
 		}
@@ -154,7 +144,7 @@ func authFixture(t *testing.T) (*AuthService, *fakeUsers, *fakeSessions, func(ti
 			AccessLevel: domain.AccessAdmin, HasPassword: true},
 	}}
 	sessions := newFakeSessions()
-	auth := NewAuthService(users, sessions, fixedPolicy{policy: domain.SessionPolicy{Idle: 30 * time.Minute, Absolute: 8 * time.Hour}})
+	auth := NewAuthService(users, sessions, fixedPolicy{policy: domain.SessionPolicy{Absolute: 8 * time.Hour}})
 	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	auth.now = func() time.Time { return now }
 	advance := func(d time.Duration) { now = now.Add(d) }
@@ -184,6 +174,9 @@ func TestLoginCreatesHashedSessionAndAuthenticates(t *testing.T) {
 	}
 	if !stored.ExpiresAt.Equal(result.ExpiresAt) || !stored.AbsoluteExpiresAt.Equal(result.AbsoluteExpiresAt) {
 		t.Fatal("expiry mismatch")
+	}
+	if !stored.ExpiresAt.Equal(stored.AbsoluteExpiresAt) {
+		t.Fatalf("legacy ExpiresAt = %v, want the absolute lifetime %v", stored.ExpiresAt, stored.AbsoluteExpiresAt)
 	}
 
 	principal, err := auth.Authenticate(context.Background(), result.Token)
@@ -223,31 +216,63 @@ func TestLoginFailuresAreGenericAndRateLimited(t *testing.T) {
 	}
 }
 
-func TestSessionExpiryDisableAndSlidingTouch(t *testing.T) {
-	auth, users, sessions, advance := authFixture(t)
+// TestSessionRemainsValidDuringInactivity pins the policy: inactivity never
+// expires a session, even once the retired 30-minute idle window has passed.
+func TestSessionRemainsValidDuringInactivity(t *testing.T) {
+	auth, _, sessions, advance := authFixture(t)
 	ctx := context.Background()
 	result, err := auth.Login(ctx, LoginInput{UserName: "admin", Password: "a long enough password", ClientIP: "10.0.0.5"})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	advance(2 * time.Minute)
-	if _, err := auth.Authenticate(ctx, result.Token); err != nil {
-		t.Fatalf("Authenticate after 2m: %v", err)
-	}
-	if len(sessions.touched) != 1 {
-		t.Fatalf("touch count = %d, want 1", len(sessions.touched))
-	}
+	absolute := result.AbsoluteExpiresAt
 
 	advance(31 * time.Minute)
+	if _, err := auth.Authenticate(ctx, result.Token); err != nil {
+		t.Fatalf("Authenticate after 31m of inactivity: %v", err)
+	}
+	advance(7 * time.Hour)
+	if _, err := auth.Authenticate(ctx, result.Token); err != nil {
+		t.Fatalf("Authenticate after 7h31m of inactivity: %v", err)
+	}
+
+	stored := sessions.byHash[hashToken(result.Token)]
+	if !stored.ExpiresAt.Equal(absolute) || !stored.AbsoluteExpiresAt.Equal(absolute) {
+		t.Fatalf("session expiry was refreshed during inactivity: %+v", stored)
+	}
+	if !stored.LastAccessed.Equal(stored.CreatedAt) {
+		t.Fatalf("inactivity updated LastAccessed: %v", stored.LastAccessed)
+	}
+}
+
+// TestSessionExpiresAtAbsoluteLifetime keeps the one remaining timed expiry:
+// the session ends exactly when the absolute lifetime is reached.
+func TestSessionExpiresAtAbsoluteLifetime(t *testing.T) {
+	auth, _, sessions, advance := authFixture(t)
+	ctx := context.Background()
+	result, err := auth.Login(ctx, LoginInput{UserName: "admin", Password: "a long enough password", ClientIP: "10.0.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance(8*time.Hour - time.Minute)
+	if _, err := auth.Authenticate(ctx, result.Token); err != nil {
+		t.Fatalf("Authenticate one minute before the absolute lifetime: %v", err)
+	}
+	advance(time.Minute)
 	if _, err := auth.Authenticate(ctx, result.Token); !errors.Is(err, domain.ErrUnauthorized) {
 		t.Fatalf("expired session err = %v", err)
 	}
 	if len(sessions.byHash) != 0 {
-		t.Fatal("expired session was not deleted")
+		t.Fatal("absolutely-expired session was not deleted")
 	}
+}
 
-	result, err = auth.Login(ctx, LoginInput{UserName: "admin", Password: "a long enough password", ClientIP: "10.0.0.5"})
+// TestDisabledAccountSessionIsRevoked still re-checks the account on every
+// request, independent of the expiry policy.
+func TestDisabledAccountSessionIsRevoked(t *testing.T) {
+	auth, users, sessions, _ := authFixture(t)
+	ctx := context.Background()
+	result, err := auth.Login(ctx, LoginInput{UserName: "admin", Password: "a long enough password", ClientIP: "10.0.0.5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +288,25 @@ func TestSessionExpiryDisableAndSlidingTouch(t *testing.T) {
 	}
 	if len(sessions.byHash) != 0 {
 		t.Fatal("disabled user's session was not revoked")
+	}
+}
+
+// TestLogoutInvalidatesSessionImmediately pins the explicit sign-out path.
+func TestLogoutInvalidatesSessionImmediately(t *testing.T) {
+	auth, _, sessions, _ := authFixture(t)
+	ctx := context.Background()
+	result, err := auth.Login(ctx, LoginInput{UserName: "admin", Password: "a long enough password", ClientIP: "10.0.0.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Logout(ctx, result.Token); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if _, err := auth.Authenticate(ctx, result.Token); !errors.Is(err, domain.ErrUnauthorized) {
+		t.Fatalf("logged-out session err = %v", err)
+	}
+	if len(sessions.byHash) != 0 {
+		t.Fatal("signed-out session row was not deleted")
 	}
 }
 
@@ -493,8 +537,20 @@ func TestSettingsUpdateValidatesAndPreservesBlankSecret(t *testing.T) {
 		t.Fatalf("blank secret overwrote stored value: %q", v)
 	}
 	policy, err := settings.SessionPolicy(context.Background())
-	if err != nil || policy.Idle != 30*time.Minute || policy.Absolute != 8*24*time.Hour {
+	if err != nil || policy.Absolute != 8*24*time.Hour {
 		t.Fatalf("policy = %+v, %v", policy, err)
+	}
+	// The idle timeout is retired but retained: it still validates and persists,
+	// and it no longer influences the session policy.
+	rows, err = settings.Update(context.Background(), map[string]string{"SessionIdleMinutes": "1440"}, "admin")
+	if err != nil {
+		t.Fatalf("update retained idle setting: %v", err)
+	}
+	if v, _ := domain.GetSetting(rows, "SessionIdleMinutes"); v != "1440" {
+		t.Fatalf("SessionIdleMinutes = %q, want the retained value 1440", v)
+	}
+	if policy, err := settings.SessionPolicy(context.Background()); err != nil || policy.Absolute != 8*24*time.Hour {
+		t.Fatalf("retained idle value changed the policy: %+v, %v", policy, err)
 	}
 	if _, err := settings.Update(context.Background(), map[string]string{"Unknown": "x"}, "admin"); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("unknown key err = %v", err)
@@ -509,7 +565,7 @@ func settingsStoreWithAbsolute(value string) *fakeSettingsStore {
 }
 
 // TestSessionAbsoluteLifetimeIsDays pins the setting's unit: the stored number
-// is a number of days, so 1 becomes 24h and the idle timeout is untouched.
+// is a number of days, so 1 becomes 24h. The retained idle row is ignored.
 func TestSessionAbsoluteLifetimeIsDays(t *testing.T) {
 	for _, tc := range []struct {
 		value string
@@ -526,9 +582,6 @@ func TestSessionAbsoluteLifetimeIsDays(t *testing.T) {
 		}
 		if policy.Absolute != tc.want {
 			t.Fatalf("value %q: Absolute = %v, want %v (days, not hours)", tc.value, policy.Absolute, tc.want)
-		}
-		if policy.Idle != 30*time.Minute {
-			t.Fatalf("value %q: Idle = %v, want 30m", tc.value, policy.Idle)
 		}
 	}
 }
@@ -579,15 +632,15 @@ func TestSessionExpiryWithDayBasedSetting(t *testing.T) {
 		t.Fatalf("authenticate at +23h: %v", err)
 	}
 
-	// Activity keeps the idle window open, but the refreshed expiry may never
-	// pass the day-based absolute cap.
+	// Long inactivity is irrelevant: only the day-based absolute lifetime can
+	// end the session, and its stored expiry never changes.
 	now = now.Add(23*time.Hour + 55*time.Minute)
 	if _, err := auth.Authenticate(ctx, result.Token); err != nil {
-		t.Fatalf("authenticate at +46h55m: %v", err)
+		t.Fatalf("authenticate at +46h55m of inactivity: %v", err)
 	}
 	stored := sessions.byHash[hashToken(result.Token)]
 	if !stored.ExpiresAt.Equal(result.AbsoluteExpiresAt) {
-		t.Fatalf("refreshed idle expiry = %v, want the absolute cap %v", stored.ExpiresAt, result.AbsoluteExpiresAt)
+		t.Fatalf("stored expiry = %v, want the absolute lifetime %v", stored.ExpiresAt, result.AbsoluteExpiresAt)
 	}
 
 	now = now.Add(1*time.Hour + 5*time.Minute)

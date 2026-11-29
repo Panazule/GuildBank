@@ -21,7 +21,8 @@ type SettingsStore interface {
 
 // SettingDefinition describes an editable setting for validation and UI
 // rendering. SetupComplete is intentionally absent: it is telemetry, not a
-// user-editable value (D-02).
+// user-editable value (D-02). Hidden keeps a definition (and its stored value)
+// available for validation and future use while the settings page omits it.
 type SettingDefinition struct {
 	Key     string
 	Label   string
@@ -29,6 +30,7 @@ type SettingDefinition struct {
 	Secret  bool
 	Default string
 	Help    string
+	Hidden  bool
 }
 
 const (
@@ -55,7 +57,11 @@ var SettingDefinitions = []SettingDefinition{
 	{Key: "MariaDbDatabase", Label: "MariaDB database", Type: domain.SettingString, Default: "GuildBank", Help: "Letters, digits and underscores"},
 	{Key: "MariaDbUsername", Label: "MariaDB username", Type: domain.SettingString, Default: "", Help: "Dedicated application account"},
 	{Key: "MariaDbPassword", Label: "MariaDB password", Type: domain.SettingSecret, Secret: true, Default: "", Help: "Stored in SQLite; blank keeps the existing value"},
-	{Key: "SessionIdleMinutes", Label: "Session idle timeout", Type: domain.SettingInteger, Default: "30", Help: "5–1440 minutes"},
+	// SessionIdleMinutes is retained for compatibility: the definition, the
+	// seeded row and its validator stay in place, but the setting is neither
+	// displayed nor used. The absolute lifetime is the sole session-expiration
+	// policy.
+	{Key: "SessionIdleMinutes", Label: "Session idle timeout", Type: domain.SettingInteger, Default: "30", Help: "5–1440 minutes", Hidden: true},
 	{Key: sessionAbsoluteKey, Label: "Session absolute lifetime (days)", Type: domain.SettingInteger, Default: "8", Help: "1–730 days; caps every session regardless of activity"},
 	{Key: "PublicBaseUrl", Label: "Public base URL", Type: domain.SettingURL, Default: "", Help: "Public origin used to build the Discord redirect URI, e.g. https://guildbank.example.com"},
 	{Key: "DiscordEnabled", Label: "Discord account linking", Type: domain.SettingBoolean, Default: "false", Help: "true or false; requires the client ID, client secret and public base URL"},
@@ -149,16 +155,15 @@ func (s *SettingsService) Values(ctx context.Context) (map[string]string, error)
 	return out, nil
 }
 
-// SessionPolicy implements AuthService's policy reader.
+// SessionPolicy implements AuthService's policy reader. Only the absolute
+// lifetime is read; the retained SessionIdleMinutes row is ignored so the
+// stored value cannot expire a session through inactivity.
 func (s *SettingsService) SessionPolicy(ctx context.Context) (domain.SessionPolicy, error) {
 	values, err := s.Values(ctx)
 	if err != nil {
 		return domain.DefaultSessionPolicy, err
 	}
 	policy := domain.DefaultSessionPolicy
-	if n, err := strconv.Atoi(values["SessionIdleMinutes"]); err == nil && n >= 5 && n <= 1440 {
-		policy.Idle = time.Duration(n) * time.Minute
-	}
 	if n, err := strconv.Atoi(values[sessionAbsoluteKey]); err == nil && n >= sessionAbsoluteMinDays && n <= sessionAbsoluteMaxDays {
 		// The setting is a number of days: 24 hours per day is the only
 		// conversion between the stored value and the session duration.

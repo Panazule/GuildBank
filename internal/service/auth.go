@@ -25,13 +25,12 @@ type UserReader interface {
 type SessionStore interface {
 	CreateSession(ctx context.Context, session domain.Session) error
 	FindSessionByTokenHash(ctx context.Context, tokenHash string) (domain.Session, error)
-	TouchSession(ctx context.Context, id string, at, expires time.Time) error
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64) (int64, error)
 	DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
 }
 
-// SessionPolicyReader supplies idle and absolute expiry.
+// SessionPolicyReader supplies the absolute session lifetime.
 type SessionPolicyReader interface {
 	SessionPolicy(ctx context.Context) (domain.SessionPolicy, error)
 }
@@ -60,7 +59,8 @@ type AuthenticatedSession struct {
 	AbsoluteExpiresAt time.Time
 }
 
-// AuthService implements login, session validation, sliding expiry and logout.
+// AuthService implements login, session validation and logout. Sessions end
+// only when the user signs out or the absolute lifetime is reached.
 type AuthService struct {
 	users    UserReader
 	sessions SessionStore
@@ -149,14 +149,17 @@ func (s *AuthService) issueSession(ctx context.Context, user domain.User, client
 		return LoginResult{}, fmt.Errorf("generate session token: %w", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
+	// ExpiresAt is the legacy idle column and must stay populated, but it is
+	// never evaluated: it mirrors the absolute lifetime so both columns agree.
+	absolute := now.Add(policy.Absolute)
 	session := domain.Session{
 		ID:                id,
 		TokenHash:         hashToken(token),
 		UserID:            user.ID,
 		CreatedAt:         now,
 		LastAccessed:      now,
-		ExpiresAt:         now.Add(policy.Idle),
-		AbsoluteExpiresAt: now.Add(policy.Absolute),
+		ExpiresAt:         absolute,
+		AbsoluteExpiresAt: absolute,
 		ClientIP:          clientIP,
 		UserAgent:         truncate(userAgent, 512),
 		User:              user,
@@ -172,9 +175,10 @@ func (s *AuthService) issueSession(ctx context.Context, user domain.User, client
 	}, nil
 }
 
-// Authenticate resolves the raw cookie token, enforces idle and absolute
-// expiry, re-checks DisabledFg, and refreshes LastAccessed at most once per
-// minute. It never reloads expiry from a client-supplied value.
+// Authenticate resolves the raw cookie token, enforces the absolute lifetime,
+// and re-checks DisabledFg. Inactivity never expires a session, so there is no
+// idle window and no sliding refresh: the stored expiry is created once at
+// login and never extended from a client-supplied value.
 func (s *AuthService) Authenticate(ctx context.Context, token string) (AuthenticatedSession, error) {
 	if token == "" || len(token) > 512 {
 		return AuthenticatedSession{}, domain.ErrUnauthorized
@@ -188,7 +192,7 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (Authentic
 		return AuthenticatedSession{}, err
 	}
 	now := s.now().UTC()
-	if !now.Before(session.ExpiresAt) || !now.Before(session.AbsoluteExpiresAt) {
+	if !now.Before(session.AbsoluteExpiresAt) {
 		_ = s.sessions.DeleteSession(ctx, tokenHash)
 		return AuthenticatedSession{}, domain.ErrUnauthorized
 	}
@@ -196,24 +200,10 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (Authentic
 		_ = s.sessions.DeleteSession(ctx, tokenHash)
 		return AuthenticatedSession{}, domain.ErrUnauthorized
 	}
-	if now.Sub(session.LastAccessed) >= time.Minute {
-		policy, perr := s.policy.SessionPolicy(ctx)
-		if perr != nil {
-			policy = domain.DefaultSessionPolicy
-		}
-		expires := now.Add(policy.Idle)
-		if expires.After(session.AbsoluteExpiresAt) {
-			expires = session.AbsoluteExpiresAt
-		}
-		if err := s.sessions.TouchSession(ctx, session.ID, now, expires); err == nil {
-			session.LastAccessed = now
-			session.ExpiresAt = expires
-		}
-	}
 	return AuthenticatedSession{
 		Session:           session,
 		User:              session.User,
-		ExpiresAt:         session.ExpiresAt,
+		ExpiresAt:         session.AbsoluteExpiresAt,
 		AbsoluteExpiresAt: session.AbsoluteExpiresAt,
 	}, nil
 }
@@ -232,7 +222,8 @@ func (s *AuthService) RevokeAll(ctx context.Context, userID int64) (int64, error
 	return s.sessions.DeleteSessionsForUser(ctx, userID)
 }
 
-// PurgeExpired removes timed-out rows; the application schedules it hourly.
+// PurgeExpired removes rows whose absolute lifetime has ended; the
+// application schedules it hourly. Inactivity never expires a session.
 func (s *AuthService) PurgeExpired(ctx context.Context) (int64, error) {
 	return s.sessions.DeleteExpiredSessions(ctx, s.now().UTC())
 }

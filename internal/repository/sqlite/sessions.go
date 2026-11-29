@@ -127,21 +127,6 @@ func scanSession(scanner interface{ Scan(...any) error }) (domain.Session, error
 	return session, nil
 }
 
-// TouchSession refreshes sliding expiry and last access. The service throttles
-// writes to at most once per minute (DatabaseDesign.md §3.3).
-func (s *Store) TouchSession(ctx context.Context, id string, at, expires time.Time) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE Sessions SET LastAccessed = ?, ExpiresAt = ? WHERE SessionID = ? AND RevokedAt IS NULL`,
-		formatTime(at), formatTime(expires), id)
-	if err != nil {
-		return fmt.Errorf("sqlite: touch session: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.ErrNotFound
-	}
-	return nil
-}
-
 // DeleteSession removes one session by raw-token hash.
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM Sessions WHERE TokenHash = ?`, tokenHash)
@@ -160,11 +145,12 @@ func (s *Store) DeleteSessionsForUser(ctx context.Context, userID int64) (int64,
 	return res.RowsAffected()
 }
 
-// DeleteExpiredSessions purges idle- or absolutely-expired rows.
+// DeleteExpiredSessions purges rows whose absolute lifetime has ended. The
+// legacy ExpiresAt (idle) column is deliberately ignored: inactivity no longer
+// expires a session, and older rows still hold an idle timestamp there.
 func (s *Store) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM Sessions WHERE ExpiresAt <= ? OR AbsoluteExpiresAt <= ?`,
-		formatTime(now), formatTime(now))
+		`DELETE FROM Sessions WHERE AbsoluteExpiresAt <= ?`, formatTime(now))
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: purge sessions: %w", err)
 	}

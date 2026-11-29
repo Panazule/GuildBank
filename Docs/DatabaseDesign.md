@@ -161,7 +161,7 @@ Seed rows (idempotent `INSERT ... ON CONFLICT(SettingKey) DO NOTHING`):
 | `MariaDbUsername` | *(setup)* | string | no | non-empty |
 | `MariaDbPassword` | *(setup)* | secret | **yes** | non-empty |
 | `SetupComplete` | `0` | boolean | no | must be `1` before setup routes close |
-| `SessionIdleMinutes` | `30` | integer | no | `5–1440` (APPROVED PD-15) |
+| `SessionIdleMinutes` | `30` | integer | no | **Retained but inactive**: definition and row are kept for compatibility/future use, but the setting is not displayed and no longer expires sessions. The absolute lifetime is the sole session-expiration policy |
 | `SessionAbsoluteHours` | `8` | integer | no | days; `1–730` (2 years). The key name is historical: PD-15 originally stored hours, and the same row is now read as days (no migration) |
 | `PublicBaseUrl` | *(empty)* | url | no | http(s) origin only; no path, query or fragment. Used to build the Discord redirect URI (P3 Phase B) |
 | `DiscordEnabled` | `false` | boolean | no | `true`/`false`; linking also requires the client ID, secret and public base URL |
@@ -185,9 +185,9 @@ CREATE TABLE Sessions (
                 REFERENCES Users(UserID) ON DELETE CASCADE,
     CreatedAt   TEXT NOT NULL,
     LastAccessed TEXT NOT NULL,
-    ExpiresAt   TEXT NOT NULL,                   -- idle expiry
+    ExpiresAt   TEXT NOT NULL,                   -- legacy idle column: kept NOT NULL, mirrors AbsoluteExpiresAt, never evaluated
     -- APPROVED PD-15 (SR-03, E-08)
-    AbsoluteExpiresAt TEXT NOT NULL,
+    AbsoluteExpiresAt TEXT NOT NULL,             -- sole timed expiry: the session's absolute lifetime
     RevokedAt   TEXT NULL,
     ClientIP    TEXT NULL,
     UserAgent   TEXT NULL
@@ -202,8 +202,8 @@ CREATE INDEX ix_sessions_absolute ON Sessions (AbsoluteExpiresAt);
 - D-09 mandates a distinct `TokenHash` column: the raw token exists only in the client cookie, `TokenHash` is the lookup key and `SessionID` must never be the token or its hash image presented to the browser (SR-03, SR-22).
 - `TokenHash` is unique so a token maps to exactly one session; `SessionID` remains the key used by foreign references, logs and revocation.
 - `ON DELETE CASCADE` is defensive; the runtime disables users rather than deleting them.
-- Expired rows must be purged by a scheduled task (`DELETE FROM Sessions WHERE ExpiresAt < ? OR AbsoluteExpiresAt < ?`); SQLite has no event scheduler (DC-15).
-- `LastAccessed` writes on every request are a contention risk; update at most once per minute per session (IC-08).
+- Expired rows must be purged by a scheduled task (`DELETE FROM Sessions WHERE AbsoluteExpiresAt < ?`); SQLite has no event scheduler (DC-15). `ExpiresAt` is deliberately not in the predicate: it is a retained legacy column, so purging on it would resurrect idle expiry.
+- `LastAccessed` is written once at login; it is no longer refreshed per request, so the former IC-08 contention risk is gone.
 
 ### 3.4 `AuditOutbox` **PROPOSED**
 
@@ -748,14 +748,14 @@ Implemented in P2 (`service/user_admin.go`, `repository/sqlite/users.go`). No sc
 SELECT UserID, PasswordHash, DisabledFg FROM Users WHERE UserName = ? COLLATE NOCASE;
 -- bcrypt compare; generic failure message on any mismatch or disabled account
 INSERT INTO Sessions (SessionID, TokenHash, UserID, CreatedAt, LastAccessed, ExpiresAt, AbsoluteExpiresAt)
-VALUES (?, ?, ?, now, now, now + idle, now + absolute);
+VALUES (?, ?, ?, now, now, now + absolute, now + absolute);
 UPDATE Users SET LastLogin = now WHERE UserID = ?;
 -- Set-Cookie: token (raw); DB stores SHA-256(token)
 ```
 
-Per request: hash the cookie value, select the session joined to `Users`, reject when `RevokedAt IS NOT NULL`, `ExpiresAt <= now`, `AbsoluteExpiresAt <= now`, or `DisabledFg = 1`; otherwise optionally extend `ExpiresAt` and touch `LastAccessed` at most once per minute.
+Per request: hash the cookie value, select the session joined to `Users`, reject when `RevokedAt IS NOT NULL`, `AbsoluteExpiresAt <= now`, or `DisabledFg = 1`. Inactivity never expires a session, so `ExpiresAt` (legacy idle column) is not evaluated and no expiry or `LastAccessed` refresh is performed.
 
-Logout deletes (or revokes) the row and clears the cookie. A background task purges expired rows (DC-15).
+Logout deletes (or revokes) the row and clears the cookie, ending the session immediately. A background task purges rows past their absolute lifetime (DC-15).
 
 ---
 
@@ -980,7 +980,7 @@ Service-level rules that cannot be expressed as DDL: item identity is `Items.ID`
 | Spell merge provenance, soft-deleted targets and concurrency | `GuildBankItems` commit path | **Resolved for imports** by PD3-03/PD3-04/PD3-14 and implemented |
 | Selection payload semantics and response | §7.9 | **Resolved and implemented** — full replacement, batch-scoped, `422` invalid IDs, `409` terminal state |
 | Unknown location grammar and case/whitespace normalization (`Hoard` settled by AM-04) | `ImportList.LocationGroup` | **Resolved for imports** by PD3-01: `Unspecified` with warnings; every `Hoard<n>` collapses to `Hoard` |
-| Session lifecycle: entropy, rotation, `SameSite`, idle expiry, purge | `Sessions`, `TokenHash` | **Resolved and implemented** by PD-15; broader review may refine values |
+| Session lifecycle: entropy, rotation, `SameSite`, absolute expiry, purge | `Sessions`, `TokenHash` | **Resolved and implemented** by PD-15; the absolute lifetime is the sole session-expiration policy, and the retained idle setting is neither displayed nor used |
 | Secret-at-rest approach for MariaDB credentials | `Settings` | **Remaining review** — E-11/SR-02; the `/config` permission boundary is the current mitigation |
 | Closed general audit event taxonomy and retention | `Audit` | **Partially resolved** — import subset closed by PD3-14; general taxonomy/retention and UI remain open (DC-25, E-09, MR-20) |
 | Public vs. admin field projection | All read paths | **Remaining later-phase contract** — DC-10, MR-06 |

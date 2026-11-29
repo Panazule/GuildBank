@@ -63,7 +63,7 @@ GuildBank/
 │   │   │   ├── users.go          Account lookup, LastLogin, admin count, role/disable guards, HasPassword capability
 │   │   │   ├── characters.go     Profile character list, cap, global uniqueness and ownership-scoped delete
 │   │   ├── discord.go        Discord identity columns: read, owner lookup, link and unlink
-│   │   │   ├── sessions.go       Hashed-token CRUD, touch, expiry purge
+│   │   │   ├── sessions.go       Hashed-token CRUD, absolute-expiry purge
 │   │   │   ├── settings.go       Typed settings list/upsert
 │   │   │   ├── setup.go          Atomic administrator + settings transaction
 │   │   │   └── *_test.go
@@ -348,7 +348,7 @@ routes return `503 setup_required`.
 | PD-12 | Custom embedded CSS and vanilla JS instead of Bootstrap 5/HTMX in Phase 1 | Required screens are small plain forms; no CDN; framework adoption can follow with inventory UI (E-16) | **Approved 2026-11-21** |
 | PD-13 | Signed double-submit CSRF cookie (HMAC, process-local secret); `SameSite=Lax`, `HttpOnly`, `Secure` via explicit config | Covers login/setup and all writes without a pre-session token store; restart invalidates outstanding forms | **Approved 2026-11-21** |
 | PD-14 | Missing `Users` table after migration fails closed; setup is pending only when the table exists and has zero admins | DD §3.5/DC-24; prevents corruption from reopening unauthenticated setup | **Approved 2026-11-21** |
-| PD-15 | Session lifecycle 30-minute idle / absolute lifetime configured in days (8-day default, 1–730), sliding refresh throttled to once per minute, hourly purge | Implements E-08 defaults; no refresh-token or rotation beyond login. The absolute value was originally stored in hours and is now read as days without a migration | **Approved 2026-11-21** |
+| PD-15 | Session lifecycle: absolute lifetime configured in days (8-day default, 1–730), no idle expiry, hourly purge of absolutely-expired rows | Implements E-08; no refresh-token or rotation beyond login. `SessionIdleMinutes` is retained in the schema and definitions but is not displayed or used. The absolute value was originally stored in hours and is now read as days without a migration | **Approved 2026-11-21** |
 | PD-16 | In-process login limiter keyed IP+username: 5 failures → 15-minute lockout; fifth failure returns `429` with `Retry-After` | Implements D-12 defaults for a single instance; multi-instance needs a shared store | **Approved 2026-11-21** |
 | PD-17 | `GUILDBANK_SECURE_COOKIES` (flag/env) explicitly enables `Secure`; no automatic `X-Forwarded-Proto` inference | Avoids trusting spoofable headers; operator must enable behind TLS. Public exposure without it needs approval | **Approved 2026-11-21** |
 | PD-18 | Wizard persists MariaDB settings, but the runtime pool still uses `GUILDBANK_MARIADB_*` | Keeps Phase 1 free of MariaDB business wiring; the wizard requires a successful test before committing the admin (PD-05 remains runtime bootstrap) | **Approved 2026-11-21; still in force** — Phase 3 uses the bootstrap pool and does not hot-swap or adopt Settings-backed connections |
@@ -440,7 +440,7 @@ toolchain.
 | `go vet ./...` | Pass, no findings |
 | `go test ./...` | Pass (config, logging, app, sqlite, mariadb, service, api, web; the live integration package is skipped without opt-in settings) |
 | Migration tests | Fresh DB reaches `user_version=1`; tables/seeds present; rerun idempotent; newer schema refused; failed setup transaction rolls back |
-| Service tests | bcrypt round trip/policy, setup atomicity, DB-failure no-write, login parity, fifth-failure `429`, idle expiry, disabled revocation, logout/revoke-all, settings validation, class/race decoder fixtures and undefined-high-bit warnings |
+| Service tests | bcrypt round trip/policy, setup atomicity, DB-failure no-write, login parity, fifth-failure `429`, session validity during inactivity, absolute-lifetime expiry, disabled revocation, logout/revoke-all, settings validation, class/race decoder fixtures and undefined-high-bit warnings |
 | Item metadata tests | Found EQUIDs use source `Name` and decoded strings; absent EQUIDs preserve imported name, blank class/race, set `MetadataMissing`, and emit one `metadata_missing` warning; batch order, validation, source errors and warning propagation covered |
 | Repository mapping tests | `items.id/name/classes/races` → `EQUID/Name/ClassList/RaceList`, blank masks → 0, malformed masks rejected, missing row → `domain.ErrNotFound` |
 | Repository batch/page tests | Duplicate EQUIDs collapsed; invalid page sizes rejected; repository source contains no write statement |

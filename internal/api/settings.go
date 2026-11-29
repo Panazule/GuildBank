@@ -96,6 +96,11 @@ func (h *settingsHandler) bindUpdates(c *gin.Context) (map[string]string, bool) 
 	}
 	updates := make(map[string]string, len(service.SettingDefinitions))
 	for _, def := range service.SettingDefinitions {
+		if def.Hidden {
+			// A retired setting that the page no longer renders is not
+			// writable through the form; its stored value stays untouched.
+			continue
+		}
 		if values, ok := c.Request.PostForm[def.Key]; ok {
 			updates[def.Key] = values[0]
 		}
@@ -121,6 +126,12 @@ func (h *settingsHandler) render(c *gin.Context, status int, rows []domain.Setti
 func settingViews(rows []domain.Setting) []settingView {
 	out := make([]settingView, 0, len(service.SettingDefinitions))
 	for _, def := range service.SettingDefinitions {
+		if def.Hidden {
+			// Retained definitions (for example the retired idle timeout) keep
+			// validating and preserving their stored value without appearing
+			// on the Settings page.
+			continue
+		}
 		value := ""
 		configured := false
 		for _, row := range rows {

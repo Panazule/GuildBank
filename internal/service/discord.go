@@ -340,7 +340,7 @@ func (s *DiscordService) Unlink(ctx context.Context, user domain.User, correlati
 // pending approval or disabled (D-SR-14).
 //
 // Everything the password path enforces still applies, because the session comes
-// from AuthService.IssueSession: DisabledFg is re-checked, the idle/absolute
+// from AuthService.IssueSession: DisabledFg is re-checked, the absolute-lifetime
 // policy is applied, and MustChangePassword is left to the caller's redirect.
 func (s *DiscordService) Login(ctx context.Context, code, clientIP, userAgent, correlationID string) (LoginResult, error) {
 	if !s.Ready() || s.auth == nil {

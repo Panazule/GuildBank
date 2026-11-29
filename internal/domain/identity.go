@@ -251,7 +251,10 @@ func (u User) CanManageSettings() bool { return u.IsAdmin() }
 func (u User) IsEnabled() bool { return u.IsApproved() && !u.Disabled }
 
 // Session is a server-side authentication session. ID is an opaque identifier;
-// the raw bearer token is never stored (D-09).
+// the raw bearer token is never stored (D-09). ExpiresAt is the legacy idle
+// column: it is retained because the schema requires it, but it mirrors
+// AbsoluteExpiresAt and is never evaluated. Only AbsoluteExpiresAt expires a
+// session; an explicit sign-out is the other way a session ends.
 type Session struct {
 	ID                string
 	TokenHash         string
@@ -304,10 +307,9 @@ type SetupData struct {
 	Settings []SettingInput
 }
 
-// SessionPolicy is the E-08 lifecycle used when new sessions are created and
-// when sliding expiry is refreshed.
+// SessionPolicy is the E-08 lifecycle used when new sessions are created.
+// Absolute is the sole expiry rule: inactivity never ends a session.
 type SessionPolicy struct {
-	Idle     time.Duration
 	Absolute time.Duration
 }
 
@@ -315,7 +317,6 @@ type SessionPolicy struct {
 // changed through the administration surface. Absolute matches the
 // SessionAbsoluteHours setting, which is stored as days (8-day default).
 var DefaultSessionPolicy = SessionPolicy{
-	Idle:     30 * time.Minute,
 	Absolute: 8 * 24 * time.Hour,
 }
 

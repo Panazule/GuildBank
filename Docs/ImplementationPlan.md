@@ -111,10 +111,10 @@ Critical path: Phase 0 → 2 → 3 → 4 → 6 → 8. Phases 5 and 7 have slack.
 1. SQLite migrations for `Users`, `Settings`, `Sessions`, `AuditOutbox`; `PRAGMA user_version` handling.
 2. Setup gate: serve setup only while `Users` contains no administrator (D-02); other requests redirect to `/setup`; once an administrator exists, `/setup` and all setup routes return `410`. `SetupComplete` is telemetry, not a gate.
 3. Wizard Steps 1–4 (L138–L164): collect admin credentials, guild name, MariaDB connection test, then commit the administrator and DB settings together so setup cannot close before configuration succeeds (D-02, DC-24). Server-side validation, idempotent restart, no partial state.
-4. Session implementation: random 32-byte token, distinct `SessionID` and `TokenHash` columns, idle + absolute expiry, `HttpOnly; Secure` when HTTPS, `SameSite=Lax`, logout, revoke-all, per-request `DisabledFg` check (D-09).
+4. Session implementation: random 32-byte token, distinct `SessionID` and `TokenHash` columns, absolute expiry as the sole timed lifetime (no idle timeout), `HttpOnly; Secure` when HTTPS, `SameSite=Lax`, logout, revoke-all, per-request `DisabledFg` check (D-09).
 5. Auth middleware (default deny for admin routes), CSRF middleware for all state-changing routes (including setup and login), login rate limiter (IP + username).
 6. Login/logout pages and handlers; generic failure messages; `LastLogin` update; audit via outbox (`UserName = 'system'` until MariaDB exists).
-7. Session purge task and `LastAccessed` write throttling.
+7. Session purge task for rows past their absolute lifetime (no `LastAccessed` throttling: inactivity is not tracked).
 8. Setup tests: fresh volume, interrupted Step 3, replay after completion, concurrent setup attempts.
 
 **Acceptance criteria**
