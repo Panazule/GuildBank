@@ -177,6 +177,9 @@ func inventoryFilterFrom(c *gin.Context) (domain.InventoryFilter, map[string]str
 	if raw := strings.TrimSpace(c.Query("itemType")); raw != "" {
 		filter.ItemType = domain.ItemType(raw)
 	}
+	if raw := strings.TrimSpace(c.Query("availability")); raw != "" {
+		filter.Availability = domain.AvailabilityState(raw)
+	}
 	fields := make(map[string]string)
 	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
 		value, err := strconv.Atoi(raw)
@@ -271,7 +274,10 @@ type inventoryFilterView struct {
 	Class    string
 	Race     string
 	ItemType string
-	Sort     string
+	// Availability is the selected availability state; the empty value means
+	// all availability.
+	Availability string
+	Sort         string
 }
 
 type inventorySelectOption struct {
@@ -314,6 +320,10 @@ type inventoryItemView struct {
 	DateBazaarText    string
 	Availability      domain.AvailabilityState
 	AvailabilityLabel string
+	// AvailabilityTitle is the compact badge tooltip exposing the stored
+	// transition dates. It is empty for a bazaar record, which has no next
+	// transition.
+	AvailabilityTitle string
 	EQResourceURL     *string
 }
 
@@ -341,7 +351,24 @@ func inventoryItemViewOf(item domain.PublicInventoryItem, detail bool) inventory
 	// PD5-37: the visible label names the audience state (Mains/Persona/
 	// Bazaar); the JSON availability enum is unchanged.
 	view.AvailabilityLabel = availabilityLabel(item.Availability)
+	view.AvailabilityTitle = availabilityTooltip(item.Availability, item.DateOpen, item.DateBazaar)
 	return view
+}
+
+// availabilityTooltip exposes the transition dates the public projection
+// already carries: the persona date is the stored open date and the bazaar date
+// the stored bazaar date. It adds no availability rule of its own and formats
+// the UTC calendar dates the same way the grid does.
+func availabilityTooltip(state domain.AvailabilityState, dateOpen, dateBazaar time.Time) string {
+	const layout = "1/2/2006"
+	switch state {
+	case domain.AvailabilityUpcoming:
+		return "Personas: " + dateOpen.Format(layout) + "\nBazaar: " + dateBazaar.Format(layout)
+	case domain.AvailabilityOpen:
+		return "Bazaar: " + dateBazaar.Format(layout)
+	default:
+		return ""
+	}
 }
 
 // raceGridAbbreviations is the player-facing race shorthand used by the grids
@@ -415,13 +442,15 @@ func inventoryListPageDataOf(result domain.PublicInventoryPage, user *domain.Use
 		items = append(items, inventoryItemViewOf(item, false))
 	}
 	filter := result.Filter
-	hasFilters := filter.Search != "" || filter.Class != "" || filter.Race != "" || filter.ItemType != ""
+	hasFilters := filter.Search != "" || filter.Class != "" || filter.Race != "" || filter.ItemType != "" ||
+		filter.Availability != ""
 	data := inventoryListPageData{
 		pageData: pageData{Title: "Guild inventory", User: user},
 		Ready:    true, Items: items,
 		Filter: inventoryFilterView{
 			Search: filter.Search, Class: filter.Class, Race: filter.Race,
-			ItemType: string(filter.ItemType), Sort: string(result.Sort),
+			ItemType: string(filter.ItemType), Availability: string(filter.Availability),
+			Sort: string(result.Sort),
 		},
 		Total: result.Total, Page: result.Page, PageSize: result.PageSize,
 		TotalPages: result.TotalPages, HasFilters: hasFilters,
@@ -436,6 +465,7 @@ func inventoryListPageDataOf(result domain.PublicInventoryPage, user *domain.Use
 		{Value: string(domain.ItemTypeItem), Label: "Items", Selected: data.Filter.ItemType == string(domain.ItemTypeItem)},
 		{Value: string(domain.ItemTypeSpell), Label: "Spells", Selected: data.Filter.ItemType == string(domain.ItemTypeSpell)},
 	}
+	data.AvailabilityOptions = availabilityFilterOptions(data.Filter.Availability)
 	sortLabels := map[domain.InventorySort]string{
 		domain.InventorySortName: "Name (ascending)", domain.InventorySortNameDesc: "Name (descending)",
 		domain.InventorySortDateAdded: "Date added (oldest)", domain.InventorySortDateAddedDesc: "Date added (newest)",
@@ -470,6 +500,22 @@ func inventoryListPageDataOf(result domain.PublicInventoryPage, user *domain.Use
 	}
 	data.ClearFiltersURL = "/"
 	return data
+}
+
+// availabilityFilterOptions lists every availability state with the same
+// labels the grid badge uses (PD5-37), so the picker and the badge cannot
+// drift. The option value stays the stable enum used by the query parameter
+// and the JSON API.
+func availabilityFilterOptions(selected string) []inventorySelectOption {
+	options := []inventorySelectOption{{Value: "", Label: "All availability", Selected: selected == ""}}
+	for _, state := range []domain.AvailabilityState{
+		domain.AvailabilityUpcoming, domain.AvailabilityOpen, domain.AvailabilityBazaar,
+	} {
+		options = append(options, inventorySelectOption{
+			Value: string(state), Label: availabilityLabel(state), Selected: selected == string(state),
+		})
+	}
+	return options
 }
 
 func inventoryOptions(defaultLabel string, values []string, selected string) []inventorySelectOption {
@@ -525,6 +571,9 @@ func inventoryListURL(filter domain.InventoryFilter, page int) string {
 	}
 	if filter.ItemType != "" {
 		values.Set("itemType", string(filter.ItemType))
+	}
+	if filter.Availability != "" {
+		values.Set("availability", string(filter.Availability))
 	}
 	if filter.Sort != "" && filter.Sort != domain.InventorySortName {
 		values.Set("sort", string(filter.Sort))

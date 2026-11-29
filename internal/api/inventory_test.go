@@ -36,7 +36,19 @@ func (f *fakePublicInventoryStore) ListPublicInventory(_ context.Context, filter
 	if filter.Page > 1 {
 		return domain.InventoryRecordPage{Records: []domain.InventoryRecord{}, Total: f.page.Total}, nil
 	}
-	return f.page, nil
+	if filter.Availability == "" {
+		return f.page, nil
+	}
+	// Apply the production availability rule to the date the service supplied,
+	// so the handler tests exercise the same filter contract the MariaDB
+	// predicate implements.
+	records := make([]domain.InventoryRecord, 0, len(f.page.Records))
+	for _, record := range f.page.Records {
+		if service.Availability(filter.Today, record.DateOpen, record.DateBazaar) == filter.Availability {
+			records = append(records, record)
+		}
+	}
+	return domain.InventoryRecordPage{Records: records, Total: len(records)}, nil
 }
 
 func (f *fakePublicInventoryStore) GetPublicInventory(_ context.Context, id int64) (domain.InventoryRecord, error) {
@@ -232,6 +244,7 @@ func TestPublicInventoryValidationAndMethods(t *testing.T) {
 		{"/api/v1/items?class=XXX", "class"},
 		{"/api/v1/items?race=Martian", "race"},
 		{"/api/v1/items?itemType=Quest", "itemType"},
+		{"/api/v1/items?availability=raid", "availability"},
 		{"/api/v1/items?sort=NameSort%3B%20DROP", "sort"},
 		{"/api/v1/items?page=0", "page"},
 		{"/api/v1/items?pageSize=101", "pageSize"},
@@ -283,6 +296,110 @@ func TestPublicInventoryPageBeyondEnd(t *testing.T) {
 		t.Fatalf("html beyond = %d: %s", htmlResp.StatusCode, htmlBody)
 	}
 }
+
+// TestAvailabilityTooltipContent pins the compact badge tooltip wording: the
+// badge labels are the audience names, the dates are the stored transition
+// dates formatted MM/DD/YYYY, and a bazaar record has no next transition.
+func TestAvailabilityTooltipContent(t *testing.T) {
+	open := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	bazaar := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	tests := map[domain.AvailabilityState]string{
+		domain.AvailabilityUpcoming: "Personas: 12/2/2026\nBazaar: 12/5/2026",
+		domain.AvailabilityOpen:     "Bazaar: 12/5/2026",
+		domain.AvailabilityBazaar:   "",
+	}
+	for state, want := range tests {
+		if got := availabilityTooltip(state, open, bazaar); got != want {
+			t.Fatalf("availabilityTooltip(%s) = %q, want %q", state, got, want)
+		}
+	}
+}
+
+func TestPublicInventoryAvailabilityFilterAndBadgeTooltips(t *testing.T) {
+	mains := publicInventoryRecord()
+	mains.Name = "Mains Blade"
+	persona := publicInventoryRecord()
+	persona.GuildBankItemID = 8
+	persona.Name = "Persona Blade"
+	persona.DateOpen = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	persona.DateBazaar = time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	personaTwo := persona
+	personaTwo.GuildBankItemID = 10
+	personaTwo.Name = "Persona Blade II"
+	bazaar := publicInventoryRecord()
+	bazaar.GuildBankItemID = 9
+	bazaar.Name = "Bazaar Blade"
+	bazaar.DateOpen = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	bazaar.DateBazaar = time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
+
+	store := &fakePublicInventoryStore{ready: true, page: domain.InventoryRecordPage{
+		Records: []domain.InventoryRecord{mains, persona, personaTwo, bazaar}, Total: 4,
+	}}
+	h := newPublicInventoryHarness(t, store, "")
+
+	resp, body := h.request(http.MethodGet, "/", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{
+		`<select name="availability">`,
+		`<option value="" selected>All availability</option>`,
+		`<option value="upcoming">Mains</option>`,
+		`<option value="open">Persona</option>`,
+		`<option value="bazaar">Bazaar</option>`,
+		`<span class="availability-badge availability-upcoming" title="Personas: 12/5/2026` + "\n" + `Bazaar: 12/21/2026">Mains</span>`,
+		`<span class="availability-badge availability-open" title="Bazaar: 12/2/2026">Persona</span>`,
+		`<span class="availability-badge availability-bazaar">Bazaar</span>`,
+	} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Fatalf("HTML missing %q\n%s", want, body)
+		}
+	}
+
+	// The filter selects only the current state and keeps the chosen option.
+	resp, filtered := h.request(http.MethodGet, "/?availability=open", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("filtered status = %d: %s", resp.StatusCode, filtered)
+	}
+	if store.lastFilter.Availability != domain.AvailabilityOpen {
+		t.Fatalf("service filter availability = %q", store.lastFilter.Availability)
+	}
+	for _, want := range []string{
+		`<option value="open" selected>Persona</option>`,
+		`Persona Blade`, `Persona Blade II`, `2 inventory records`,
+	} {
+		if !bytes.Contains(filtered, []byte(want)) {
+			t.Fatalf("filtered HTML missing %q\n%s", want, filtered)
+		}
+	}
+	for _, unwanted := range []string{"Mains Blade", "Bazaar Blade"} {
+		if bytes.Contains(filtered, []byte(unwanted)) {
+			t.Fatalf("filtered HTML contains %q\n%s", unwanted, filtered)
+		}
+	}
+
+	// Pager links keep the availability filter alongside paging and page size.
+	resp, paged := h.request(http.MethodGet, "/?availability=open&pageSize=1", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("paged status = %d: %s", resp.StatusCode, paged)
+	}
+	if !bytes.Contains(paged, []byte(`href="/?availability=open&amp;page=2&amp;pageSize=1"`)) {
+		t.Fatalf("pager link does not preserve the availability filter\n%s", paged)
+	}
+
+	// The JSON collection route accepts the same parameter.
+	resp, apiBody := h.request(http.MethodGet, "/api/v1/items?availability=bazaar", "", nil, "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("API status = %d: %s", resp.StatusCode, apiBody)
+	}
+	if store.lastFilter.Availability != domain.AvailabilityBazaar {
+		t.Fatalf("API filter availability = %q", store.lastFilter.Availability)
+	}
+	if !bytes.Contains(apiBody, []byte(`"name":"Bazaar Blade"`)) || bytes.Contains(apiBody, []byte(`"name":"Persona Blade"`)) {
+		t.Fatalf("API availability filter returned the wrong rows: %s", apiBody)
+	}
+}
+
 func TestPublicInventoryHTMLRenderingAndSessionParity(t *testing.T) {
 	store := &fakePublicInventoryStore{ready: true, page: domain.InventoryRecordPage{Records: []domain.InventoryRecord{publicInventoryRecord()}, Total: 1}}
 	h := newPublicInventoryHarness(t, store, "https://items.eqresource.com/items.php?id=")

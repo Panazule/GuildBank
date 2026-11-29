@@ -118,6 +118,18 @@ func NormalizeInventoryFilter(filter domain.InventoryFilter) (domain.InventoryFi
 		fields["itemType"] = "itemType must be Item, Spell or all"
 	}
 
+	availability := strings.TrimSpace(string(filter.Availability))
+	switch {
+	case availability == "" || strings.EqualFold(availability, "all"):
+		filter.Availability = ""
+	default:
+		state, ok := availabilityState(availability)
+		if !ok {
+			fields["availability"] = "availability must be upcoming, open, bazaar or all"
+		}
+		filter.Availability = state
+	}
+
 	sort := domain.InventorySort(strings.ToLower(strings.TrimSpace(string(filter.Sort))))
 	if sort == "" {
 		sort = domain.InventorySortName
@@ -151,6 +163,9 @@ func (s *InventoryService) ListPublic(ctx context.Context, filter domain.Invento
 		return domain.PublicInventoryPage{}, err
 	}
 	today := utcDate(s.now())
+	// The repository filters on the same date the projection labels with, so a
+	// row can never be selected as one state and displayed as another.
+	normalized.Today = today
 	page, err := s.store.ListPublicInventory(ctx, normalized)
 	if err != nil {
 		return domain.PublicInventoryPage{}, err
@@ -219,6 +234,22 @@ func publicInventoryItem(record domain.InventoryRecord, today time.Time, baseURL
 		DateBazaar:      utcDate(record.DateBazaar),
 		Availability:    Availability(today, record.DateOpen, record.DateBazaar),
 		EQResourceURL:   BuildEQResourceURL(baseURL, record.EQUID),
+	}
+}
+
+// availabilityState maps the documented `availability` query value to a state.
+// The value is the stable enum (like `itemType`), case-insensitive; the grid
+// renders the state with the Mains/Persona/Bazaar labels instead.
+func availabilityState(value string) (domain.AvailabilityState, bool) {
+	switch {
+	case strings.EqualFold(value, string(domain.AvailabilityUpcoming)):
+		return domain.AvailabilityUpcoming, true
+	case strings.EqualFold(value, string(domain.AvailabilityOpen)):
+		return domain.AvailabilityOpen, true
+	case strings.EqualFold(value, string(domain.AvailabilityBazaar)):
+		return domain.AvailabilityBazaar, true
+	default:
+		return "", false
 	}
 }
 

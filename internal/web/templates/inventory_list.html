@@ -7,7 +7,7 @@
   <main class="card inventory-card">
     <p class="eyebrow">Guild inventory</p>
     <h1>Guild inventory</h1>
-    <p class="muted">Search by item name and filter by class, race or item type. Each row is one inventory record.</p>
+    <p class="muted">Search by item name and filter by class, race, item type or availability. Each row is one inventory record.</p>
 
     <form method="get" action="/" class="inventory-filters">
       <div class="filter-grid">
@@ -32,6 +32,12 @@
           Item type
           <select name="itemType">
             {{range .ItemTypeOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <label>
+          Availability
+          <select name="availability">
+            {{range .AvailabilityOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
           </select>
         </label>
         <label>
@@ -97,7 +103,7 @@
                 {{if and .MetadataNote .RaceUnknown}}<span class="unknown-note">{{.MetadataNote}}</span>{{end}}
               </td>
               <td class="cell-nowrap">{{.Quantity}}</td>
-              <td class="cell-nowrap"><span class="availability-badge availability-{{.Availability}}">{{.AvailabilityLabel}}</span></td>
+              <td class="cell-nowrap"><span class="availability-badge availability-{{.Availability}}"{{if .AvailabilityTitle}} title="{{.AvailabilityTitle}}"{{end}}>{{.AvailabilityLabel}}</span></td>
               <td class="cell-nowrap cell-link">
                 {{if .EQResourceURL}}
                   <a class="external-link" href="{{.EQResourceURL}}" target="_blank" rel="noopener noreferrer"

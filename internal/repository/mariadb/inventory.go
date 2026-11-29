@@ -101,7 +101,7 @@ func (s *Store) GetPublicInventory(ctx context.Context, id int64) (domain.Invent
 
 func publicInventoryWhere(filter domain.InventoryFilter) (string, []any) {
 	where := []string{"DeletedFg = 0"}
-	args := make([]any, 0, 4)
+	args := make([]any, 0, 6)
 	if filter.Search != "" {
 		where = append(where, `Name LIKE ? ESCAPE '!'`)
 		args = append(args, "%"+escapeLike(filter.Search)+"%")
@@ -117,6 +117,31 @@ func publicInventoryWhere(filter domain.InventoryFilter) (string, []any) {
 	if filter.ItemType != "" {
 		where = append(where, "ItemType = ?")
 		args = append(args, string(filter.ItemType))
+	}
+	// These date ranges are the SQL form of the single Availability rule in
+	// internal/service (PD4-11/PD5-40): upcoming is before DateOpen, open is the
+	// half-open [DateOpen, DateBazaar) interval, and bazaar starts on DateBazaar.
+	// The comparison date is the one the service also labels the rows with, so a
+	// filtered page and its badges always agree.
+	if filter.Availability != "" {
+		today := utcCalendarDate(filter.Today)
+		switch filter.Availability {
+		case domain.AvailabilityUpcoming:
+			where = append(where, "DateOpen > ?")
+			args = append(args, today)
+		case domain.AvailabilityOpen:
+			where = append(where, "DateOpen <= ? AND DateBazaar > ?")
+			args = append(args, today, today)
+		case domain.AvailabilityBazaar:
+			// Both thresholds are required: a legacy inverted window is not
+			// bazaar until its open date, exactly as Availability() reports.
+			where = append(where, "DateBazaar <= ? AND DateOpen <= ?")
+			args = append(args, today, today)
+		default:
+			// The service validates the state; an unvalidated value fails closed
+			// instead of widening the page to every state.
+			where = append(where, "1 = 0")
+		}
 	}
 	return strings.Join(where, " AND "), args
 }

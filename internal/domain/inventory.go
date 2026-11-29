@@ -42,12 +42,19 @@ func (s InventorySort) Valid() bool {
 
 // InventoryFilter is the normalized public list query. Search is trimmed and
 // bounded by the service; Class and Race are canonical labels; ItemType is
-// empty when no type predicate applies.
+// empty when no type predicate applies; Availability is empty when every state
+// is included.
 type InventoryFilter struct {
 	Search   string
 	Class    string
 	Race     string
 	ItemType ItemType
+	// Availability restricts the page to one AvailabilityState.
+	Availability AvailabilityState
+	// Today is the single UTC calendar date the service used to label the rows
+	// it returns. It is set by the service and is never client input, so the
+	// availability predicate and the rendered badge cannot disagree.
+	Today    time.Time
 	Sort     InventorySort
 	Page     int
 	PageSize int

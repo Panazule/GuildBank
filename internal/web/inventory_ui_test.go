@@ -39,6 +39,18 @@ func TestPublicInventoryListUIAmendments(t *testing.T) {
 	if !strings.Contains(list, "availability-{{.Availability}}") {
 		t.Fatal("availability badge lost its state class")
 	}
+	for _, want := range []string{
+		`<select name="availability">`,
+		`{{range .AvailabilityOptions}}`,
+		`{{if .AvailabilityTitle}} title="{{.AvailabilityTitle}}"{{end}}`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("availability filter or badge tooltip is missing %q", want)
+		}
+	}
+	if strings.Contains(list, "data-tooltip") || strings.Contains(list, "javascript:") {
+		t.Fatal("the badge tooltip must stay a native title attribute")
+	}
 	if !strings.Contains(list, "cell-nowrap") {
 		t.Fatal("density class cell-nowrap is missing")
 	}
@@ -181,6 +193,7 @@ func TestInventoryCSSUIAmendments(t *testing.T) {
 		".external-link",
 		".status-tabs",
 		".status-tab.current",
+		".availability-badge[title]",
 		"white-space: nowrap",
 	} {
 		if !strings.Contains(css, want) {

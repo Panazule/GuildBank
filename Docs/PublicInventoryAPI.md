@@ -24,6 +24,7 @@ public write route.
 | `class` | empty | One of `WAR, CLR, PAL, RNG, SHD, DRU, MNK, BRD, ROG, SHM, NEC, WIZ, MAG, ENC, BST, BER` or `ALL`. Case-insensitive; empty/`ALL` means no predicate. |
 | `race` | empty | One canonical race label or `ALL`. Case-insensitive; space-containing labels such as `Wood Elf` are accepted. |
 | `itemType` | empty | `Item`, `Spell` or `all`; case-insensitive. |
+| `availability` | empty | `upcoming` (Mains), `open` (Persona), `bazaar` or `all`; case-insensitive. Selects only records currently in that state. |
 | `sort` | `name` | `name`, `name_desc`, `date_added`, `date_added_desc`, `date_open`, `date_open_desc`, `date_bazaar`, `date_bazaar_desc`. |
 | `page` | `1` | Integer `1..10000`. |
 | `pageSize` | `50` | Integer `1..100`; maximum 100. |
@@ -117,6 +118,13 @@ An inverted stored window (`DateBazaar < DateOpen`) is never presented as open:
 it remains upcoming until its open date, then becomes bazaar. Phase 5 is
 responsible for validating `DateOpen <= DateBazaar` on new writes, so inverted
 rows can only be legacy data.
+
+The `availability` filter applies the same table as a date range over
+`DateOpen`/`DateBazaar`. It is evaluated against the same UTC date the response
+labels use, so a filtered page can never show a record whose badge names another
+state. The HTML status cell carries a native tooltip with the transition dates
+(`Personas: MM/DD/YYYY`, `Bazaar: MM/DD/YYYY`; a bazaar record has none), built
+from these stored dates and adding no rule of its own.
 
 ## EQResource URL
 

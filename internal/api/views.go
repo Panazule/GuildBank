@@ -128,22 +128,25 @@ type inventoryListPageData struct {
 	ClassOptions    []inventorySelectOption
 	RaceOptions     []inventorySelectOption
 	ItemTypeOptions []inventorySelectOption
-	SortOptions     []inventorySortOption
-	Total           int
-	Page            int
-	PageSize        int
-	TotalPages      int
-	HasFilters      bool
-	EmptyInventory  bool
-	EmptyFiltered   bool
-	BeyondLast      bool
-	ClearFiltersURL string
-	PrevURL         string
-	NextURL         string
-	FirstURL        string
-	LastURL         string
-	LastPageURL     string
-	PageLinks       []inventoryPageLink
+	// AvailabilityOptions mirrors the grid badge labels (Mains/Persona/Bazaar)
+	// while the option values stay the stable availability enum.
+	AvailabilityOptions []inventorySelectOption
+	SortOptions         []inventorySortOption
+	Total               int
+	Page                int
+	PageSize            int
+	TotalPages          int
+	HasFilters          bool
+	EmptyInventory      bool
+	EmptyFiltered       bool
+	BeyondLast          bool
+	ClearFiltersURL     string
+	PrevURL             string
+	NextURL             string
+	FirstURL            string
+	LastURL             string
+	LastPageURL         string
+	PageLinks           []inventoryPageLink
 }
 
 type inventoryDetailPageData struct {

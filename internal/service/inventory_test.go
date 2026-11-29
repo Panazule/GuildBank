@@ -59,21 +59,26 @@ func testInventoryService(store InventoryStore, settings InventorySettingsReader
 
 func TestNormalizeInventoryFilter(t *testing.T) {
 	tests := []struct {
-		name       string
-		filter     domain.InventoryFilter
-		wantSearch string
-		wantClass  string
-		wantRace   string
-		wantType   domain.ItemType
-		wantSort   domain.InventorySort
-		wantField  string
+		name             string
+		filter           domain.InventoryFilter
+		wantSearch       string
+		wantClass        string
+		wantRace         string
+		wantType         domain.ItemType
+		wantAvailability domain.AvailabilityState
+		wantSort         domain.InventorySort
+		wantField        string
 	}{
 		{name: "defaults", filter: domain.InventoryFilter{Page: 1, PageSize: 50}, wantSort: domain.InventorySortName},
 		{name: "trim and canonical", filter: domain.InventoryFilter{Search: "  Blade  ", Class: " war ", Race: "wood elf", ItemType: "spell", Sort: "NAME_DESC", Page: 2, PageSize: 25}, wantSearch: "Blade", wantClass: "WAR", wantRace: "Wood Elf", wantType: domain.ItemTypeSpell, wantSort: domain.InventorySortNameDesc},
 		{name: "ALL means absent", filter: domain.InventoryFilter{Class: "all", Race: "ALL", ItemType: "all", Page: 1, PageSize: 50}, wantSort: domain.InventorySortName},
+		{name: "availability canonical", filter: domain.InventoryFilter{Availability: domain.AvailabilityOpen, Page: 1, PageSize: 50}, wantAvailability: domain.AvailabilityOpen, wantSort: domain.InventorySortName},
+		{name: "availability case-insensitive", filter: domain.InventoryFilter{Availability: "BAZAAR", Page: 1, PageSize: 50}, wantAvailability: domain.AvailabilityBazaar, wantSort: domain.InventorySortName},
+		{name: "availability ALL means absent", filter: domain.InventoryFilter{Availability: "all", Page: 1, PageSize: 50}, wantSort: domain.InventorySortName},
 		{name: "bad class", filter: domain.InventoryFilter{Class: "XXX", Page: 1, PageSize: 50}, wantField: "class"},
 		{name: "bad race", filter: domain.InventoryFilter{Race: "Martian", Page: 1, PageSize: 50}, wantField: "race"},
 		{name: "bad type", filter: domain.InventoryFilter{ItemType: "Quest", Page: 1, PageSize: 50}, wantField: "itemType"},
+		{name: "bad availability", filter: domain.InventoryFilter{Availability: "raid", Page: 1, PageSize: 50}, wantField: "availability"},
 		{name: "bad sort", filter: domain.InventoryFilter{Sort: "NameSort; DROP", Page: 1, PageSize: 50}, wantField: "sort"},
 		{name: "bad page", filter: domain.InventoryFilter{Page: 0, PageSize: 50}, wantField: "page"},
 		{name: "bad page cap", filter: domain.InventoryFilter{Page: PublicInventoryMaxPage + 1, PageSize: 50}, wantField: "page"},
@@ -95,7 +100,7 @@ func TestNormalizeInventoryFilter(t *testing.T) {
 				t.Fatalf("NormalizeInventoryFilter: %v", err)
 			}
 			if got.Search != tc.wantSearch || got.Class != tc.wantClass || got.Race != tc.wantRace ||
-				got.ItemType != tc.wantType || got.Sort != tc.wantSort {
+				got.ItemType != tc.wantType || got.Availability != tc.wantAvailability || got.Sort != tc.wantSort {
 				t.Fatalf("normalized = %+v", got)
 			}
 		})
@@ -194,6 +199,37 @@ func TestListPublicMapsProjectionAndSnapshotPage(t *testing.T) {
 	}
 	if store.lastFilter.Class != "" || store.lastFilter.Race != "" || store.lastFilter.Sort != domain.InventorySortName {
 		t.Fatalf("repository filter = %+v", store.lastFilter)
+	}
+}
+
+func TestListPublicAppliesAvailabilityFilterAndSnapshotDate(t *testing.T) {
+	record := domain.InventoryRecord{
+		GuildBankItemID: 7, EQUID: 28813, Name: "Blade of Carnage", ItemType: domain.ItemTypeItem,
+		Quantity: 1, ClassString: "WAR", RaceString: "ALL",
+		DateAdded:  time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+		DateOpen:   time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
+		DateBazaar: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC),
+	}
+	store := &fakeInventoryStore{ready: true, records: []domain.InventoryRecord{record}, total: 1}
+	// 18:45 at UTC-5 is still 2026-12-10 in UTC, so the store must receive the
+	// same UTC calendar date the projection is labeled with.
+	svc := testInventoryService(store, fakeInventorySettings{},
+		time.Date(2026, 12, 10, 18, 45, 0, 0, time.FixedZone("west", -5*3600)))
+	page, err := svc.ListPublic(context.Background(), domain.InventoryFilter{
+		Availability: domain.AvailabilityOpen, Page: 1, PageSize: 50,
+	})
+	if err != nil {
+		t.Fatalf("ListPublic: %v", err)
+	}
+	wantToday := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	if store.lastFilter.Availability != domain.AvailabilityOpen {
+		t.Fatalf("store availability = %q", store.lastFilter.Availability)
+	}
+	if !store.lastFilter.Today.Equal(wantToday) {
+		t.Fatalf("store today = %s, want %s", store.lastFilter.Today, wantToday)
+	}
+	if len(page.Items) != 1 || page.Items[0].Availability != domain.AvailabilityOpen {
+		t.Fatalf("items = %+v", page.Items)
 	}
 }
 
