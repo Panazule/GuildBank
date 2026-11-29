@@ -49,6 +49,67 @@ func (s *Store) ListRosterNames(ctx context.Context, limit int) ([]string, error
 	return names, nil
 }
 
+// ListRosterCharacters returns every cached roster row with its GuildBank claim,
+// ordered case-insensitively by character name. The joins are read-only: an
+// unclaimed name keeps its row with blank account columns, exactly as the
+// suggestion list treats it. CharacterName comparisons are explicitly NOCASE
+// because the UserCharacters column itself carries no collation.
+func (s *Store) ListRosterCharacters(ctx context.Context) ([]domain.RosterCharacter, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.CharacterName, u.UserName, u.DiscordUserID, u.DiscordUserName,
+		       r.ClassName, r.Level, r.RankLabel
+		FROM OpenDkpRoster r
+		LEFT JOIN UserCharacters uc
+		       ON uc.CharacterName = r.CharacterName COLLATE NOCASE
+		LEFT JOIN Users u ON u.UserID = uc.UserID
+		ORDER BY r.CharacterName COLLATE NOCASE`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list roster characters: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	characters := make([]domain.RosterCharacter, 0, 64)
+	for rows.Next() {
+		var (
+			character   domain.RosterCharacter
+			account     sql.NullString
+			discordID   sql.NullString
+			discordName sql.NullString
+			className   sql.NullString
+			level       sql.NullInt64
+			rankLabel   sql.NullString
+		)
+		if err := rows.Scan(&character.Name, &account, &discordID, &discordName,
+			&className, &level, &rankLabel); err != nil {
+			return nil, fmt.Errorf("sqlite: scan roster character: %w", err)
+		}
+		if account.Valid {
+			character.AccountName = account.String
+		}
+		character.DiscordLinked = discordID.Valid && discordID.String != ""
+		if character.DiscordLinked && discordName.Valid {
+			character.DiscordUserName = discordName.String
+		}
+		if className.Valid {
+			value := className.String
+			character.ClassName = &value
+		}
+		if level.Valid {
+			value := int(level.Int64)
+			character.Level = &value
+		}
+		if rankLabel.Valid {
+			value := rankLabel.String
+			character.RankLabel = &value
+		}
+		characters = append(characters, character)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: list roster characters: %w", err)
+	}
+	return characters, nil
+}
+
 // ReplaceRoster swaps the whole snapshot in one transaction and records the
 // successful sync. Any failure before Commit leaves the previous snapshot and
 // the previous sync row untouched.

@@ -54,22 +54,35 @@ func (h *settingsHandler) page(c *gin.Context) {
 
 // refreshRoster runs the Administrator's manual refresh. It is a POST with a
 // CSRF token registered on the admin group, and it writes no audit row: the
-// roster is a cache, not guild data.
+// roster is a cache, not guild data. The Officer character list reuses the same
+// implementation through refreshRosterOutcome below.
 func (h *settingsHandler) refreshRoster(c *gin.Context) {
-	actor, ok := adminActor(c)
-	if !ok {
+	outcome := refreshRosterOutcome(c, h.roster, h.logger)
+	if outcome == "" {
 		return
 	}
-	err := h.roster.Refresh(c.Request.Context(), actor.UserName)
+	c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp="+outcome)
+}
+
+// refreshRosterOutcome performs one manual refresh and returns the bounded
+// outcome code the settings page and the character list both redirect with.
+// Authorization and CSRF are the route group's responsibility; this function
+// only records the actor's name in the refresh log line.
+func refreshRosterOutcome(c *gin.Context, roster *service.RosterService, logger *slog.Logger) string {
+	actor, ok := adminActor(c)
+	if !ok {
+		return ""
+	}
+	err := roster.Refresh(c.Request.Context(), actor.UserName)
 	switch {
 	case err == nil:
-		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=refreshed")
+		return "refreshed"
 	case errors.Is(err, service.ErrRefreshThrottled), errors.Is(err, service.ErrRefreshBusy):
-		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=busy")
+		return "busy"
 	default:
-		h.logger.Warn("opendkp manual refresh failed",
+		logger.Warn("opendkp manual refresh failed",
 			"request_id", GetRequestID(c), "error", err)
-		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=failed")
+		return "failed"
 	}
 }
 

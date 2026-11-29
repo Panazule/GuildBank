@@ -127,6 +127,8 @@ var routeMatrix = map[string]routeClass{
 	"POST /admin/requests/:id/deny":    classOfficer,
 
 	"GET /admin/audit":                        classOfficer,
+	"GET /admin/opendkp/characters":           classOfficer,
+	"POST /admin/opendkp/characters/refresh":  classOfficer,
 	"GET /api/v1/admin/items":                 classOfficer,
 	"GET /api/v1/admin/items/:id":             classOfficer,
 	"GET /api/v1/admin/item-names":            classOfficer,

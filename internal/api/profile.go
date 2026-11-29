@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -124,7 +125,7 @@ func (h *profileHandler) list(c *gin.Context) {
 	}
 	characters, err := h.characters.List(c.Request.Context(), session.User.ID)
 	if err != nil {
-		h.fail(c, err)
+		h.fail(c, err, "")
 		return
 	}
 	out := make([]characterResponse, 0, len(characters))
@@ -143,7 +144,7 @@ func (h *profileHandler) add(c *gin.Context) {
 	var req characterRequest
 	if rerr := bindUserWrite(c, &req); rerr != nil {
 		if wantsHTML(c) {
-			h.renderFormError(c, &domain.ValidationError{Fields: rerr.fields}, rerr.message)
+			h.renderFormError(c, &domain.ValidationError{Fields: rerr.fields}, rerr.message, req.Name)
 			return
 		}
 		writeRequestError(c, rerr)
@@ -152,7 +153,7 @@ func (h *profileHandler) add(c *gin.Context) {
 	character, err := h.characters.Add(c.Request.Context(), session.User,
 		domain.AddCharacterInput{Name: req.Name}, GetRequestID(c), c.ClientIP())
 	if err != nil {
-		h.fail(c, err)
+		h.fail(c, err, req.Name)
 		return
 	}
 	if wantsHTML(c) {
@@ -173,7 +174,7 @@ func (h *profileHandler) remove(c *gin.Context) {
 		return
 	}
 	if err := h.characters.Remove(c.Request.Context(), session.User, id, GetRequestID(c), c.ClientIP()); err != nil {
-		h.fail(c, err)
+		h.fail(c, err, "")
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -191,7 +192,7 @@ func (h *profileHandler) removeForm(c *gin.Context) {
 		return
 	}
 	if err := h.characters.Remove(c.Request.Context(), session.User, id, GetRequestID(c), c.ClientIP()); err != nil {
-		h.fail(c, err)
+		h.fail(c, err, "")
 		return
 	}
 	c.Redirect(http.StatusSeeOther, "/account/profile?notice=character-removed")
@@ -212,15 +213,17 @@ func characterIDParam(c *gin.Context) (int64, bool) {
 
 // fail maps a character error. A duplicate name is 409 with a field message so
 // the profile form can point at the input; the cap is 409 with its own text.
-func (h *profileHandler) fail(c *gin.Context, err error) {
+// characterName is the name the caller just tried to claim, so the duplicate
+// message can name it without disclosing who owns it.
+func (h *profileHandler) fail(c *gin.Context, err error, characterName string) {
 	if wantsHTML(c) {
-		h.renderFormError(c, err, "")
+		h.renderFormError(c, err, "", characterName)
 		return
 	}
 	switch {
 	case errors.Is(err, domain.ErrAlreadyExists):
 		writeErrorFields(c, http.StatusConflict, "conflict", "the request conflicts with current state",
-			map[string]string{"characterName": "that character name is already registered"})
+			map[string]string{"characterName": claimedCharacterMessage(characterName)})
 	case errors.Is(err, domain.ErrConflict):
 		writeErrorFields(c, http.StatusConflict, "conflict", "the request conflicts with current state",
 			map[string]string{"characterName": fmt.Sprintf("an account may have at most %d characters",
@@ -230,9 +233,19 @@ func (h *profileHandler) fail(c *gin.Context, err error) {
 	}
 }
 
+// claimedCharacterMessage is the fixed text for a name that another account
+// already holds. It names only the attempted character: ownership stays private.
+func claimedCharacterMessage(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "That character has already been claimed. If you believe this is incorrect, please contact an officer."
+	}
+	return fmt.Sprintf("The character %q has already been claimed. If you believe this is incorrect, please contact an officer.", name)
+}
+
 // renderFormError re-renders the profile page with the failure attached to the
 // character field.
-func (h *profileHandler) renderFormError(c *gin.Context, err error, message string) {
+func (h *profileHandler) renderFormError(c *gin.Context, err error, message, characterName string) {
 	session, ok := CurrentSession(c)
 	if !ok {
 		unauthorized(c)
@@ -248,7 +261,7 @@ func (h *profileHandler) renderFormError(c *gin.Context, err error, message stri
 	switch {
 	case errors.Is(err, domain.ErrAlreadyExists):
 		status = http.StatusConflict
-		fields["characterName"] = "that character name is already registered"
+		fields["characterName"] = claimedCharacterMessage(characterName)
 	case errors.Is(err, domain.ErrConflict):
 		status = http.StatusConflict
 		fields["characterName"] = fmt.Sprintf("an account may have at most %d characters",

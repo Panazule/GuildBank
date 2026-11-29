@@ -78,8 +78,10 @@ func newHarness(t *testing.T, secure bool) *harness {
 }
 
 // newHarnessWithRoster builds a router whose roster service uses the supplied
-// store and fetcher. A nil store leaves Deps.Roster unset, exercising the
-// constructor default exactly as phase1_api_test.go always did.
+// store and fetcher. A nil store with a non-nil fetcher uses the harness's own
+// SQLite store, which lets a test exercise the real cache and claim joins. A nil
+// store and fetcher leaves Deps.Roster unset, exercising the constructor default
+// exactly as phase1_api_test.go always did.
 func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterStore,
 	rosterFetcher service.RosterFetcher) *harness {
 	t.Helper()
@@ -105,7 +107,13 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	var rosterSvc *service.RosterService
 	if rosterStore != nil || rosterFetcher != nil {
-		rosterSvc = service.NewRosterService(context.Background(), settings, rosterStore, rosterFetcher,
+		storeForRoster := rosterStore
+		if storeForRoster == nil {
+			// The SQLite store already satisfies service.RosterStore, so a test
+			// can seed the cache through ordinary repository calls.
+			storeForRoster = store
+		}
+		rosterSvc = service.NewRosterService(context.Background(), settings, storeForRoster, rosterFetcher,
 			slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	}
 	router, err := NewRouter(Deps{

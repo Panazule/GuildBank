@@ -1,0 +1,111 @@
+{{define "admin_opendkp_characters.html"}}
+<!doctype html>
+<html lang="en">
+{{template "head" .}}
+<body>
+  {{template "nav" .}}
+  <main class="card admin-card">
+    <p class="eyebrow">Administration</p>
+    <h1>OpenDKP Character List</h1>
+    <p class="muted">The cached OpenDKP roster and how each name maps to GuildBank accounts. This page reads the cache only; it never contacts OpenDKP.</p>
+
+    <p class="result-summary" aria-live="polite">
+      Last successful sync: {{.LastSuccessText}} · Characters cached: {{.Cached}} · Claimed characters: {{.Claimed}} · Unclaimed characters: {{.Unclaimed}}
+    </p>
+
+    {{if .Notice}}<div class="alert alert-ok" role="status">{{.Notice}}</div>{{end}}
+
+    {{if not .Enabled}}
+      <p class="muted">Character suggestions are disabled. The cached roster remains visible below.</p>
+    {{else if not .Configured}}
+      <p class="muted">No roster URL is configured. The cached roster remains visible below.</p>
+    {{else}}
+      <form method="post" action="/admin/opendkp/characters/refresh" class="wizard-actions">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit">Refresh now</button>
+      </form>
+    {{end}}
+
+    <form method="get" action="/admin/opendkp/characters" class="inventory-filters" role="search">
+      <div class="filter-grid">
+        <label>
+          Search
+          <input name="q" type="search" maxlength="128" value="{{.Search}}" autocomplete="off"
+                 placeholder="Character, account or Discord username">
+          <span class="help">Matches character name, GuildBank account and Discord username.</span>
+        </label>
+        <label>
+          Claim status
+          <select name="claim">
+            {{range .ClaimOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <label>
+          Discord status
+          <select name="discord">
+            {{range .DiscordOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <label>
+          Sort
+          <select name="sort">
+            {{range .SortOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <label>
+          Direction
+          <select name="dir">
+            {{range .DirectionOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="primary">Apply filters</button>
+          <a class="link" href="/admin/opendkp/characters">Clear filters</a>
+        </div>
+      </div>
+    </form>
+
+    <p class="result-summary" aria-live="polite">
+      {{if .Cached}}{{.Shown}} of {{.Cached}} character{{if ne .Cached 1}}s{{end}} shown{{else}}No characters are cached{{end}}
+    </p>
+
+    {{if .Characters}}
+      <div class="table-scroll" role="region" aria-label="OpenDKP characters" tabindex="0">
+        <table class="audit-table">
+          <caption class="sr-only">Cached OpenDKP characters and their GuildBank claims</caption>
+          <thead>
+            <tr>
+              <th scope="col">Character Name</th>
+              <th scope="col">GuildBank Account</th>
+              <th scope="col">Discord Linked</th>
+              <th scope="col">Discord Username</th>
+              <th scope="col">Class</th>
+              <th scope="col">Level</th>
+              <th scope="col">Rank</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Characters}}
+            <tr>
+              <td class="cell-nowrap">{{.Name}}</td>
+              <td class="cell-nowrap">{{.AccountName}}</td>
+              <td class="cell-nowrap">{{if .DiscordLinked}}Yes{{else}}No{{end}}</td>
+              <td class="cell-nowrap">{{.DiscordUserName}}</td>
+              <td class="cell-nowrap">{{.ClassName}}</td>
+              <td class="cell-nowrap">{{.LevelText}}</td>
+              <td class="cell-nowrap">{{.RankLabel}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    {{else if .Cached}}
+      <div class="empty-state"><p>No cached characters match these filters.</p></div>
+    {{else}}
+      <div class="empty-state"><p>No characters are cached yet. Refresh the roster once the feature is enabled and configured.</p></div>
+    {{end}}
+  </main>
+  {{template "footer" .}}
+</body>
+</html>
+{{end}}

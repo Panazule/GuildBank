@@ -17,13 +17,25 @@ import (
 
 // apiRosterStore is the service.RosterStore seam for API tests.
 type apiRosterStore struct {
-	mu       sync.Mutex
-	names    []string
-	state    domain.RosterSyncState
-	listErr  error
-	markErr  error
-	attempts int
-	replaced int
+	mu         sync.Mutex
+	names      []string
+	characters []domain.RosterCharacter
+	state      domain.RosterSyncState
+	listErr    error
+	markErr    error
+	attempts   int
+	replaced   int
+}
+
+func (f *apiRosterStore) ListRosterCharacters(context.Context) ([]domain.RosterCharacter, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := make([]domain.RosterCharacter, len(f.characters))
+	copy(out, f.characters)
+	return out, nil
 }
 
 func (f *apiRosterStore) ListRosterNames(_ context.Context, limit int) ([]string, error) {

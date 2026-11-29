@@ -81,7 +81,9 @@ func TestMemberManagesOwnCharacters(t *testing.T) {
 
 	duplicate, _ := json.Marshal(map[string]string{"characterName": "icefear"})
 	resp, data := h.request(http.MethodPost, "/api/v1/me/characters", h.csrf(), duplicate, "application/json")
-	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(data), "already registered") {
+	if resp.StatusCode != http.StatusConflict ||
+		!strings.Contains(string(data), "has already been claimed") ||
+		!strings.Contains(string(data), "icefear") {
 		t.Fatalf("duplicate = %d: %s", resp.StatusCode, data)
 	}
 	invalid, _ := json.Marshal(map[string]string{"characterName": "Ice fear"})
@@ -200,6 +202,44 @@ func TestOfficerCannotManageOtherAccountsCharacters(t *testing.T) {
 		csrf, nil, "application/json")
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("officer admin API = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestClaimedCharacterMessageNamesTheAttemptedCharacter(t *testing.T) {
+	h := newHarness(t, false)
+	h.completeSetup()
+	h.seedUser(t, "member1", domain.RoleMember, false)
+	h.seedUser(t, "member2", domain.RoleMember, false)
+
+	h.loginAs(t, "member1")
+	h.addCharacter(t, "Fred")
+
+	h.logout(t)
+	h.loginAs(t, "member2")
+	body, _ := json.Marshal(map[string]string{"characterName": "FRED"})
+	resp, data := h.request(http.MethodPost, "/api/v1/me/characters", h.csrf(), body, "application/json")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("duplicate = %d: %s", resp.StatusCode, data)
+	}
+	message := string(data)
+	if !strings.Contains(message, "has already been claimed") ||
+		!strings.Contains(message, `The character \"FRED\"`) ||
+		!strings.Contains(message, "please contact an officer") {
+		t.Fatalf("duplicate message = %s", data)
+	}
+	if strings.Contains(message, "member1") || strings.Contains(message, "Fred\" has already") {
+		t.Fatalf("duplicate message leaked ownership or the stored spelling: %s", data)
+	}
+
+	form := url.Values{"csrf_token": {h.csrf()}, "characterName": {"Fred"}}
+	resp, page := h.requestForm(http.MethodPost, "/api/v1/me/characters", form.Get("csrf_token"), form, "text/html")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("form duplicate = %d: %s", resp.StatusCode, page)
+	}
+	if !strings.Contains(string(page), "has already been claimed") ||
+		!strings.Contains(string(page), "Fred") ||
+		strings.Contains(string(page), "member1") {
+		t.Fatalf("form duplicate did not render the safe message: %s", page)
 	}
 }
 

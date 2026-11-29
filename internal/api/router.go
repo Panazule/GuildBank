@@ -145,6 +145,7 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 		views: viewSet, logger: deps.Logger}
 	profileHandler := &profileHandler{characters: deps.Characters, discord: deps.Discord,
 		roster: deps.Roster, views: viewSet, logger: deps.Logger}
+	rosterHandler := &rosterPageHandler{roster: deps.Roster, views: viewSet, logger: deps.Logger}
 	discordHandler := &discordHandler{discord: deps.Discord, auth: deps.Auth, state: discordState,
 		csrfMgr: csrf, views: viewSet, logger: deps.Logger, secure: deps.SecureCookies}
 	registrationHandler := &registrationHandler{registration: deps.Registration, auth: deps.Auth,
@@ -278,6 +279,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	officer.POST("/admin/requests/:id/deny", adminRequestsHandler.deny)
 
 	officer.GET("/admin/audit", adminHandler.auditPage)
+	// The cached OpenDKP roster and its GuildBank claim mapping are Officer
+	// visibility. The refresh action reuses the Settings service call, but is
+	// available to Officers here because the page itself is.
+	officer.GET("/admin/opendkp/characters", rosterHandler.page)
+	officer.POST("/admin/opendkp/characters/refresh", rosterHandler.refresh)
 	officer.GET("/api/v1/admin/items", adminHandler.list)
 	officer.GET("/api/v1/admin/items/:id", adminHandler.getItem)
 	officer.GET("/api/v1/admin/item-names", adminHandler.itemNames)

@@ -588,6 +588,44 @@ type usersPageData struct {
 	PendingCount int
 }
 
+// rosterCharacterView is one row of the Officer OpenDKP character list. Account
+// and Discord values are blank when absent; the template deliberately renders
+// an empty cell rather than inventing a value.
+type rosterCharacterView struct {
+	Name            string
+	AccountName     string
+	DiscordLinked   bool
+	DiscordUserName string
+	ClassName       string
+	LevelText       string
+	RankLabel       string
+}
+
+type openDkpCharactersPageData struct {
+	pageData
+	Characters       []rosterCharacterView
+	Search           string
+	ClaimStatus      string
+	DiscordStatus    string
+	Sort             string
+	Direction        string
+	ClaimOptions     []inventorySelectOption
+	DiscordOptions   []inventorySelectOption
+	SortOptions      []inventorySelectOption
+	DirectionOptions []inventorySelectOption
+	// Cached, Claimed and Unclaimed summarise the whole cache, not the filtered
+	// result, so they stay stable while an officer searches.
+	Cached          int
+	Claimed         int
+	Unclaimed       int
+	Shown           int
+	LastSuccessText string
+	// Enabled and Configured drive the refresh button exactly as they do on the
+	// Settings page: a disabled or unconfigured feature offers no action.
+	Enabled    bool
+	Configured bool
+}
+
 type userCreatePageData struct {
 	pageData
 	Form  userFormValues
@@ -624,6 +662,10 @@ func (v *views) adminHome(c *gin.Context, status int, data adminHomePageData) {
 
 func (v *views) adminUsers(c *gin.Context, status int, data usersPageData) {
 	v.render(c, status, "admin_users.html", data)
+}
+
+func (v *views) openDkpCharacters(c *gin.Context, status int, data openDkpCharactersPageData) {
+	v.render(c, status, "admin_opendkp_characters.html", data)
 }
 
 func (v *views) adminUserCreate(c *gin.Context, status int, data userCreatePageData) {

@@ -167,6 +167,78 @@ func TestListRosterNamesExcludesRegistered(t *testing.T) {
 	}
 }
 
+func TestListRosterCharactersJoinsClaimsAndDiscord(t *testing.T) {
+	store := migratedStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	linkedID := insertUserForTest(t, store, "member1", domain.RoleMember, false)
+	plainID := insertUserForTest(t, store, "member2", domain.RoleMember, false)
+	if _, err := store.DB().Exec(`
+		UPDATE Users SET DiscordUserID = ?, DiscordUserName = ? WHERE UserID = ?`,
+		"123456789012345678", "keldor", linkedID); err != nil {
+		t.Fatalf("seed discord identity: %v", err)
+	}
+	if _, err := store.AddCharacter(ctx, linkedID, "Aragorn", now, "member1"); err != nil {
+		t.Fatalf("AddCharacter(Aragorn): %v", err)
+	}
+	if _, err := store.AddCharacter(ctx, plainID, "Bilbo", now, "member2"); err != nil {
+		t.Fatalf("AddCharacter(Bilbo): %v", err)
+	}
+
+	className, rank := "Ranger", "Raider"
+	level := 60
+	entries := []domain.RosterEntry{
+		{Name: "Celeborn", ClassName: &className, Level: &level, RankLabel: &rank},
+		rosterEntry("Bilbo"),
+		rosterEntry("Aragorn"),
+	}
+	if err := store.ReplaceRoster(ctx, entries, rosterSync(now, "https://one.example/roster", "", 0)); err != nil {
+		t.Fatalf("ReplaceRoster: %v", err)
+	}
+
+	characters, err := store.ListRosterCharacters(ctx)
+	if err != nil {
+		t.Fatalf("ListRosterCharacters: %v", err)
+	}
+	if len(characters) != 3 {
+		t.Fatalf("characters = %+v, want 3 rows", characters)
+	}
+	byName := make(map[string]domain.RosterCharacter, len(characters))
+	for _, character := range characters {
+		byName[character.Name] = character
+	}
+	aragorn := byName["Aragorn"]
+	if aragorn.AccountName != "member1" || !aragorn.DiscordLinked || aragorn.DiscordUserName != "keldor" {
+		t.Fatalf("Aragorn = %+v", aragorn)
+	}
+	bilbo := byName["Bilbo"]
+	if bilbo.AccountName != "member2" || bilbo.DiscordLinked || bilbo.DiscordUserName != "" {
+		t.Fatalf("Bilbo = %+v", bilbo)
+	}
+	celeborn := byName["Celeborn"]
+	if celeborn.AccountName != "" || celeborn.DiscordLinked || celeborn.DiscordUserName != "" {
+		t.Fatalf("Celeborn = %+v", celeborn)
+	}
+	if celeborn.ClassName == nil || *celeborn.ClassName != "Ranger" ||
+		celeborn.Level == nil || *celeborn.Level != 60 ||
+		celeborn.RankLabel == nil || *celeborn.RankLabel != "Raider" {
+		t.Fatalf("Celeborn cache fields = %+v", celeborn)
+	}
+	// Names are case-insensitive for the claim join.
+	if _, err := store.DB().Exec(`UPDATE UserCharacters SET CharacterName = 'ARAGORN' WHERE CharacterName = 'Aragorn'`); err != nil {
+		t.Fatalf("uppercase claim: %v", err)
+	}
+	characters, err = store.ListRosterCharacters(ctx)
+	if err != nil {
+		t.Fatalf("ListRosterCharacters after uppercase: %v", err)
+	}
+	for _, character := range characters {
+		if character.Name == "Aragorn" && character.AccountName != "member1" {
+			t.Fatalf("uppercase claim did not join: %+v", character)
+		}
+	}
+}
+
 func TestMarkRosterAttemptKeepsCounts(t *testing.T) {
 	store := migratedStore(t)
 	ctx := context.Background()

@@ -24,6 +24,7 @@ type rosterAttempt struct {
 type fakeRosterStore struct {
 	mu         sync.Mutex
 	names      []string
+	characters []domain.RosterCharacter
 	state      domain.RosterSyncState
 	listErr    error
 	statusErr  error
@@ -31,6 +32,17 @@ type fakeRosterStore struct {
 	markErr    error
 	replaced   [][]domain.RosterEntry
 	attempts   []rosterAttempt
+}
+
+func (f *fakeRosterStore) ListRosterCharacters(context.Context) ([]domain.RosterCharacter, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := make([]domain.RosterCharacter, len(f.characters))
+	copy(out, f.characters)
+	return out, nil
 }
 
 func (f *fakeRosterStore) ListRosterNames(_ context.Context, limit int) ([]string, error) {

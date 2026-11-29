@@ -41,6 +41,7 @@ var (
 // never see a repository type.
 type RosterStore interface {
 	ListRosterNames(ctx context.Context, limit int) ([]string, error)
+	ListRosterCharacters(ctx context.Context) ([]domain.RosterCharacter, error)
 	ReplaceRoster(ctx context.Context, entries []domain.RosterEntry, sync domain.RosterSyncState) error
 	RosterSyncStatus(ctx context.Context) (domain.RosterSyncState, error)
 	MarkRosterAttempt(ctx context.Context, at time.Time, code, sourceURL string) error
@@ -196,6 +197,20 @@ func (s *RosterService) Suggestions(ctx context.Context, limit int) ([]string, e
 		return nil, nil
 	}
 	return names, nil
+}
+
+// Characters returns the cached roster joined to GuildBank claims for the
+// Officer character list. It reads only the cache; it never calls OpenDKP and
+// never triggers a refresh. The page is useful even while suggestions are
+// disabled, so this method does not consult the feature switch.
+func (s *RosterService) Characters(ctx context.Context) ([]domain.RosterCharacter, error) {
+	if s == nil || s.store == nil {
+		return nil, domain.ErrUnavailable
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.store.ListRosterCharacters(ctx)
 }
 
 // MaybeRefresh is the lazy trigger called from the profile read path. It never
