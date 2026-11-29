@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Panazule/guildbank/internal/domain"
 )
@@ -216,5 +218,99 @@ func TestProfileIsConfinedByMustChangePassword(t *testing.T) {
 	resp, data := h.request(http.MethodGet, "/api/v1/me/characters", "", nil, "application/json")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(data), "password_change_required") {
 		t.Fatalf("flagged character list = %d: %s", resp.StatusCode, data)
+	}
+}
+
+// rosterHarness builds a harness whose roster service is backed by the shared
+// fakes in settings_test.go and enables the feature through the ordinary
+// settings service.
+func rosterHarness(t *testing.T, names []string, listErr error) (*harness, *apiRosterFetcher, *apiRosterStore) {
+	t.Helper()
+	now := time.Now().UTC()
+	store := &apiRosterStore{
+		names:   names,
+		listErr: listErr,
+		state:   domain.RosterSyncState{CharacterCount: len(names), LastSuccessAt: &now},
+	}
+	fetcher := &apiRosterFetcher{}
+	h := newHarnessWithRoster(t, false, store, fetcher)
+	h.completeSetup()
+	enableOpenDkp(t, h.store)
+	return h, fetcher, store
+}
+
+func TestProfileDatalistRendered(t *testing.T) {
+	h, _, _ := rosterHarness(t, []string{"Aragorn", "Bilbo"}, nil)
+	h.seedUser(t, "member1", domain.RoleMember, false)
+	h.loginAs(t, "member1")
+
+	resp, body := h.request(http.MethodGet, "/account/profile", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("profile page = %d: %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{
+		`list="opendkp-roster"`,
+		`id="opendkp-roster"`,
+		`<option value="Aragorn"></option>`,
+		`<option value="Bilbo"></option>`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("profile page missing %q: %s", want, body)
+		}
+	}
+}
+
+func TestProfileWithoutRosterUnchanged(t *testing.T) {
+	h := newHarness(t, false)
+	h.completeSetup()
+	h.seedUser(t, "member1", domain.RoleMember, false)
+	h.loginAs(t, "member1")
+
+	resp, body := h.request(http.MethodGet, "/account/profile", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("profile page = %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), "opendkp-roster") {
+		t.Fatalf("the disabled feature rendered a datalist: %s", body)
+	}
+	golden := `<input name="characterName" value="" maxlength="15" autocomplete="off" required>`
+	if !strings.Contains(string(body), golden) {
+		t.Fatalf("the name input is not byte-identical to the pre-change markup: %s", body)
+	}
+}
+
+func TestProfileSuggestionsSurviveValidationError(t *testing.T) {
+	h, _, _ := rosterHarness(t, []string{"Aragorn"}, nil)
+	h.seedUser(t, "member1", domain.RoleMember, false)
+	h.loginAs(t, "member1")
+
+	csrf := h.csrf()
+	form := url.Values{"csrf_token": {csrf}, "characterName": {"Ice fear"}}
+	resp, body := h.requestForm(http.MethodPost, "/api/v1/me/characters", csrf, form, "text/html")
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid name = %d: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "opendkp-roster") {
+		t.Fatalf("the validation re-render dropped the suggestions: %s", body)
+	}
+}
+
+func TestProfileRosterFailureIsSilent(t *testing.T) {
+	h, _, _ := rosterHarness(t, nil, errors.New("the cache is unavailable"))
+	h.seedUser(t, "member1", domain.RoleMember, false)
+	h.loginAs(t, "member1")
+
+	resp, body := h.request(http.MethodGet, "/account/profile", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("profile page = %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), "opendkp-roster") {
+		t.Fatalf("a failed roster rendered suggestions: %s", body)
+	}
+	if strings.Contains(string(body), "cache is unavailable") || strings.Contains(string(body), "unreachable") {
+		t.Fatalf("a roster failure leaked into the member page: %s", body)
+	}
+	if !strings.Contains(string(body), "Characters") {
+		t.Fatalf("the profile page did not render: %s", body)
 	}
 }

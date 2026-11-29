@@ -69,6 +69,12 @@ var SettingDefinitions = []SettingDefinition{
 	{Key: "DiscordClientSecret", Label: "Discord client secret", Type: domain.SettingSecret, Secret: true, Default: "", Help: "Stored in SQLite; blank keeps the existing value"},
 	{Key: "DiscordGuildId", Label: "Discord guild ID (optional)", Type: domain.SettingString, Default: "", Help: "When set, guild membership is checked at link time and at self-registration"},
 	{Key: "SelfRegistrationEnabled", Label: "Allow self-registration", Type: domain.SettingBoolean, Default: "false", Help: "Lets visitors create a Member account with Discord. An account is approved automatically only when Discord guild membership is verified; otherwise it waits for an administrator."},
+	{Key: "OpenDkpEnabled", Label: "OpenDKP character suggestions", Type: domain.SettingBoolean,
+		Default: "false", Help: "true or false; offers the cached OpenDKP roster as datalist suggestions on the profile page. Never restricts what a member may register."},
+	{Key: "OpenDkpRosterUrl", Label: "OpenDKP roster URL", Type: domain.SettingURL, Default: "",
+		Help: "HTTPS URL returning the OpenDKP roster as JSON. Leave blank to keep suggestions off."},
+	{Key: "OpenDkpRosterRefreshHours", Label: "OpenDKP roster refresh interval (hours)", Type: domain.SettingInteger,
+		Default: "24", Help: "1 to 168 hours; the roster is refreshed in the background after a profile page is viewed once the interval has elapsed."},
 }
 
 var settingByName = func() map[string]SettingDefinition {
@@ -242,6 +248,22 @@ func validateSettingValue(def SettingDefinition, value string) string {
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return "must be true or false"
 		}
+	case "OpenDkpEnabled":
+		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
+			return "must be true or false"
+		}
+	case "OpenDkpRosterUrl":
+		if value == "" {
+			return ""
+		}
+		if !validOpenDkpRosterURL(value) {
+			return "must be an https URL without credentials, e.g. https://opendkp.example.com/api/roster"
+		}
+	case "OpenDkpRosterRefreshHours":
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 || n > 168 {
+			return "must be a whole number from 1 to 168 hours"
+		}
 	case "DiscordClientId":
 		if value == "" {
 			return ""
@@ -297,6 +319,17 @@ func validPublicBaseURL(value string) bool {
 		return false
 	}
 	return u.Path == "" || u.Path == "/"
+}
+
+// validOpenDkpRosterURL accepts an absolute https URL with a host and no
+// embedded credentials or fragment. The path is the operator's business: the
+// endpoint is whatever their OpenDKP deployment exposes.
+func validOpenDkpRosterURL(value string) bool {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	return true
 }
 
 func validHostname(value string) bool {

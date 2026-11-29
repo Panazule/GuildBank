@@ -18,6 +18,7 @@ import (
 	"github.com/Panazule/guildbank/internal/domain"
 	"github.com/Panazule/guildbank/internal/platform/config"
 	"github.com/Panazule/guildbank/internal/platform/discord"
+	"github.com/Panazule/guildbank/internal/platform/opendkp"
 	"github.com/Panazule/guildbank/internal/repository/mariadb"
 	"github.com/Panazule/guildbank/internal/repository/sqlite"
 	"github.com/Panazule/guildbank/internal/service"
@@ -151,6 +152,10 @@ func Run(ctx context.Context, opts Options) error {
 	// Self-registration shares the provider client but owns its own flow: it is
 	// the only caller that requests the `guilds` scope (D-SR-13).
 	registrationService := service.NewRegistrationService(settingsService, discordClient, appStore, auditSink, logger)
+	// The OpenDKP roster is an optional suggestion source. Nothing runs until a
+	// profile view asks for one, so no ticker and no startup fetch exist (OQ-7).
+	opendkpClient := opendkp.NewClient(nil, opts.Version)
+	rosterService := service.NewRosterService(ctx, settingsService, appStore, opendkpClient, logger)
 
 	var importService *service.ImportService
 	var inventoryService *service.InventoryService
@@ -208,6 +213,7 @@ func Run(ctx context.Context, opts Options) error {
 		Characters:     characterService,
 		Discord:        discordService,
 		Registration:   registrationService,
+		Roster:         rosterService,
 		Version:        opts.Version,
 		TrustedProxies: cfg.TrustedProxies,
 		SecureCookies:  cfg.SecureCookies,

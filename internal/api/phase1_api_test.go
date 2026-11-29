@@ -74,6 +74,15 @@ func (f *fakeDiscordAPI) GuildMember(ctx context.Context, accessToken, guildID s
 
 func newHarness(t *testing.T, secure bool) *harness {
 	t.Helper()
+	return newHarnessWithRoster(t, secure, nil, nil)
+}
+
+// newHarnessWithRoster builds a router whose roster service uses the supplied
+// store and fetcher. A nil store leaves Deps.Roster unset, exercising the
+// constructor default exactly as phase1_api_test.go always did.
+func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterStore,
+	rosterFetcher service.RosterFetcher) *harness {
+	t.Helper()
 	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "guildbank.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
@@ -94,6 +103,11 @@ func newHarness(t *testing.T, secure bool) *harness {
 		slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	registrationSvc := service.NewRegistrationService(settings, discordAPI, store, nil,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	var rosterSvc *service.RosterService
+	if rosterStore != nil || rosterFetcher != nil {
+		rosterSvc = service.NewRosterService(context.Background(), settings, rosterStore, rosterFetcher,
+			slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	}
 	router, err := NewRouter(Deps{
 		Logger:        slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		Health:        fakeHealth{result: service.Readiness{Ready: true}},
@@ -104,6 +118,7 @@ func newHarness(t *testing.T, secure bool) *harness {
 		Characters:    characters,
 		Discord:       discordSvc,
 		Registration:  registrationSvc,
+		Roster:        rosterSvc,
 		Imports:       service.NewImportService(nil, nil, settings, nil, nil),
 		Inventory:     service.NewInventoryService(nil, settings, nil, nil),
 		Version:       "test",

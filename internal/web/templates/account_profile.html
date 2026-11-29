@@ -44,7 +44,12 @@
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label>
         Character name
-        <input name="characterName" value="" maxlength="15" autocomplete="off" required>
+        <input name="characterName" value="" maxlength="15" autocomplete="off" required{{if .OpenDkpSuggestions}} list="opendkp-roster"{{end}}>
+        {{if .OpenDkpSuggestions}}
+        <datalist id="opendkp-roster">
+          {{range .OpenDkpSuggestions}}<option value="{{.}}"></option>{{end}}
+        </datalist>
+        {{end}}
         <span class="help">3–15 letters, exactly as it appears in game</span>
       </label>
       {{with index .ErrorFields "characterName"}}<p class="field-error">{{.}}</p>{{end}}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -118,6 +119,42 @@ type settingsPageData struct {
 	pageData
 	Settings []settingView
 	Form     map[string]string
+	// Roster is the read-only OpenDKP diagnostics block. The zero value renders
+	// the "disabled" line, so a settings page can never fail because of it.
+	Roster rosterStatusView
+}
+
+// rosterStatusView is the Administrator presentation of the roster cache. It
+// carries the normalised error code only; no provider body or excerpt can reach
+// a template.
+type rosterStatusView struct {
+	Enabled, Configured, DatalistCapped bool
+	SourceURL                           string
+	RefreshHours                        int
+	CharacterCount                      int
+	SkippedCount, DuplicateCount, Cap   int
+	LastAttemptText, LastSuccessText    string
+	LastErrorCode                       string
+}
+
+func rosterStatusViewOf(status service.RosterStatus) rosterStatusView {
+	return rosterStatusView{
+		Enabled: status.Enabled, Configured: status.Configured,
+		DatalistCapped: status.DatalistCapped, SourceURL: status.SourceURL,
+		RefreshHours: status.RefreshHours, CharacterCount: status.CharacterCount,
+		SkippedCount: status.SkippedCount, DuplicateCount: status.DuplicateCount,
+		Cap:             service.RosterDatalistCap,
+		LastAttemptText: rosterTimeText(status.LastAttempt),
+		LastSuccessText: rosterTimeText(status.LastSuccess),
+		LastErrorCode:   status.LastErrorCode,
+	}
+}
+
+func rosterTimeText(at *time.Time) string {
+	if at == nil || at.IsZero() {
+		return "never"
+	}
+	return at.UTC().Format("2006-01-02 15:04 UTC")
 }
 
 type inventoryListPageData struct {
@@ -618,6 +655,9 @@ type profilePageData struct {
 	// HasPassword selects between Set Password and Change Password on the
 	// dedicated Password section (D-SR-20). It is a presentation flag only.
 	HasPassword bool
+	// OpenDkpSuggestions is the roster offered to the name input. Empty means
+	// the input renders exactly as before.
+	OpenDkpSuggestions []string
 }
 
 // discordSectionView is the profile-page state of the Discord card. Available is

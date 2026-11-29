@@ -14,6 +14,7 @@ import (
 
 type settingsHandler struct {
 	settings *service.SettingsService
+	roster   *service.RosterService
 	views    *views
 	logger   *slog.Logger
 }
@@ -36,10 +37,56 @@ func (h *settingsHandler) page(c *gin.Context) {
 		return
 	}
 	notice := ""
-	if c.Query("saved") == "1" {
-		notice = "Settings saved."
+	switch c.Query("opendkp") {
+	case "refreshed":
+		notice = "OpenDKP roster refreshed."
+	case "failed":
+		notice = "OpenDKP roster refresh failed. See the roster status below for the code."
+	case "busy":
+		notice = "A refresh is already running or just ran. Try again in a minute."
+	default:
+		if c.Query("saved") == "1" {
+			notice = "Settings saved."
+		}
 	}
 	h.render(c, http.StatusOK, rows, nil, "", notice, formValues(rows))
+}
+
+// refreshRoster runs the Administrator's manual refresh. It is a POST with a
+// CSRF token registered on the admin group, and it writes no audit row: the
+// roster is a cache, not guild data.
+func (h *settingsHandler) refreshRoster(c *gin.Context) {
+	actor, ok := adminActor(c)
+	if !ok {
+		return
+	}
+	err := h.roster.Refresh(c.Request.Context(), actor.UserName)
+	switch {
+	case err == nil:
+		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=refreshed")
+	case errors.Is(err, service.ErrRefreshThrottled), errors.Is(err, service.ErrRefreshBusy):
+		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=busy")
+	default:
+		h.logger.Warn("opendkp manual refresh failed",
+			"request_id", GetRequestID(c), "error", err)
+		c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp=failed")
+	}
+}
+
+// rosterStatus reads the diagnostics block. A failure is logged and rendered as
+// the zero view: diagnostics must never break the page an administrator uses to
+// fix them.
+func (h *settingsHandler) rosterStatus(c *gin.Context) rosterStatusView {
+	if h.roster == nil {
+		return rosterStatusView{}
+	}
+	status, err := h.roster.Status(c.Request.Context())
+	if err != nil {
+		h.logger.Error("opendkp roster status read failed",
+			"request_id", GetRequestID(c), "error", err)
+		return rosterStatusView{}
+	}
+	return rosterStatusViewOf(status)
 }
 
 func (h *settingsHandler) get(c *gin.Context) {
@@ -120,6 +167,7 @@ func (h *settingsHandler) render(c *gin.Context, status int, rows []domain.Setti
 		},
 		Settings: settingViews(rows),
 		Form:     form,
+		Roster:   h.rosterStatus(c),
 	})
 }
 

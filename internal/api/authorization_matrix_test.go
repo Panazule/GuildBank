@@ -146,6 +146,8 @@ var routeMatrix = map[string]routeClass{
 	"GET /api/v1/settings":  classAdmin,
 	"PUT /api/v1/settings":  classAdmin,
 	"POST /api/v1/settings": classAdmin,
+	// Manual OpenDKP roster refresh: a cache operation, still Administrator-only.
+	"POST /admin/settings/opendkp/refresh": classAdmin,
 
 	// Officer: account administration. The service applies a rank ceiling so an
 	// Officer cannot create, promote or modify an Administrator; Settings stays

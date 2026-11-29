@@ -38,6 +38,7 @@ type Deps struct {
 	Characters     *service.CharacterService
 	Discord        *service.DiscordService
 	Registration   *service.RegistrationService
+	Roster         *service.RosterService
 	Version        string
 	TrustedProxies []string
 	StartTime      time.Time
@@ -83,6 +84,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 		// public routes still render, they just never offer the consent anchor.
 		deps.Registration = service.NewRegistrationService(nil, nil, nil, nil, deps.Logger)
 	}
+	if deps.Roster == nil {
+		// Character suggestions are optional: a deployment that did not wire the
+		// roster behaves exactly as "disabled" rather than panicking.
+		deps.Roster = service.NewRosterService(nil, nil, nil, nil, deps.Logger)
+	}
 	if deps.StartTime.IsZero() {
 		deps.StartTime = time.Now()
 	}
@@ -127,7 +133,8 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	authHandler := &authHandler{auth: deps.Auth, discord: deps.Discord, registration: deps.Registration,
 		views: viewSet, logger: deps.Logger, secure: deps.SecureCookies, csrfMgr: csrf}
 	setupHandler := &setupHandler{setup: deps.Setup, auth: authHandler, views: viewSet, logger: deps.Logger}
-	settingsHandler := &settingsHandler{settings: deps.Settings, views: viewSet, logger: deps.Logger}
+	settingsHandler := &settingsHandler{settings: deps.Settings, roster: deps.Roster,
+		views: viewSet, logger: deps.Logger}
 	importHandler := &importsHandler{imports: deps.Imports, views: viewSet, logger: deps.Logger}
 	inventoryHandler := &inventoryHandler{inventory: deps.Inventory, requests: deps.Requests,
 		auth: deps.Auth, views: viewSet, logger: deps.Logger}
@@ -136,7 +143,8 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	adminRequestsHandler := &adminRequestHandler{admin: deps.Admin, views: viewSet, logger: deps.Logger}
 	usersHandler := &usersHandler{users: deps.Users, characters: deps.Characters, discord: deps.Discord,
 		views: viewSet, logger: deps.Logger}
-	profileHandler := &profileHandler{characters: deps.Characters, discord: deps.Discord, views: viewSet, logger: deps.Logger}
+	profileHandler := &profileHandler{characters: deps.Characters, discord: deps.Discord,
+		roster: deps.Roster, views: viewSet, logger: deps.Logger}
 	discordHandler := &discordHandler{discord: deps.Discord, auth: deps.Auth, state: discordState,
 		csrfMgr: csrf, views: viewSet, logger: deps.Logger, secure: deps.SecureCookies}
 	registrationHandler := &registrationHandler{registration: deps.Registration, auth: deps.Auth,
@@ -320,6 +328,9 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	// HTML forms cannot issue PUT; POST is a thin adapter onto the same REST
 	// handler and service, preserving the D-03 single write path.
 	admin.POST("/api/v1/settings", settingsHandler.update)
+	// The OpenDKP roster is a cache, so a manual refresh is a POST with a CSRF
+	// token that writes no audit row.
+	admin.POST("/admin/settings/opendkp/refresh", settingsHandler.refreshRoster)
 
 	// Administrators may remove a character name from any account but cannot
 	// move it to another account (owner decision D4).

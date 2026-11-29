@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 type profileHandler struct {
 	characters *service.CharacterService
 	discord    *service.DiscordService
+	roster     *service.RosterService
 	views      *views
 	logger     *slog.Logger
 }
@@ -69,9 +71,20 @@ func (h *profileHandler) page(c *gin.Context) {
 		MaxCharacters: domain.CharacterMaxPerUser,
 		Discord:       h.discordSection(c, session.User.ID, session.User.HasPassword),
 		HasPassword:   session.User.HasPassword,
+		// The suggestion list is built from both page-render paths, so a
+		// validation error does not silently remove it.
+		OpenDkpSuggestions: h.suggestions(c.Request.Context()),
 	}
 	data.Notice = profileNotice(c.Query("notice"))
 	h.views.accountProfile(c, http.StatusOK, data)
+}
+
+// suggestions offers the cached roster to the name input. It has no error
+// branch because the service never surfaces one; when the feature is off the
+// result is nil and the page renders exactly as before.
+func (h *profileHandler) suggestions(ctx context.Context) []string {
+	names, _ := h.roster.Suggestions(ctx, service.RosterDatalistCap)
+	return names
 }
 
 // discordSection reads the linking state for the profile card. Every failure is
@@ -259,12 +272,13 @@ func (h *profileHandler) renderFormError(c *gin.Context, err error, message stri
 			Title: "Profile", CSRF: CSRF(c), User: &session.User,
 			Error: message, ErrorFields: fields,
 		},
-		UserName:      session.User.UserName,
-		RoleLabel:     userRoleLabel(session.User.Role()),
-		Characters:    characterViews(characters),
-		MaxCharacters: domain.CharacterMaxPerUser,
-		Discord:       h.discordSection(c, session.User.ID, session.User.HasPassword),
-		HasPassword:   session.User.HasPassword,
+		UserName:           session.User.UserName,
+		RoleLabel:          userRoleLabel(session.User.Role()),
+		Characters:         characterViews(characters),
+		MaxCharacters:      domain.CharacterMaxPerUser,
+		Discord:            h.discordSection(c, session.User.ID, session.User.HasPassword),
+		HasPassword:        session.User.HasPassword,
+		OpenDkpSuggestions: h.suggestions(c.Request.Context()),
 	})
 }
 
