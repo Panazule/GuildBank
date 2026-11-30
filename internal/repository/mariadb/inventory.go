@@ -11,7 +11,7 @@ import (
 )
 
 const publicInventoryColumns = `GuildBankItemID, EQUID, Name, ItemType, Quantity,
-	ClassString, RaceString, MetadataMissingFg, DateAdded, DateOpen, DateBazaar`
+	ClassString, RaceString, MetadataMissingFg, SlotsMask, DateAdded, DateOpen, DateBazaar`
 
 // ListPublicInventory reads a bounded page and its total from one
 // repeatable-read, read-only snapshot. Predicates are parameterized and the
@@ -118,6 +118,10 @@ func publicInventoryWhere(filter domain.InventoryFilter) (string, []any) {
 		where = append(where, "ItemType = ?")
 		args = append(args, string(filter.ItemType))
 	}
+	if filter.Slot != "" {
+		where = append(where, "(SlotsMask & ?) <> 0")
+		args = append(args, domain.SlotFilterMask(filter.Slot))
+	}
 	// These date ranges are the SQL form of the single Availability rule in
 	// internal/service (PD4-11/PD5-40): upcoming is before DateOpen, open is the
 	// half-open [DateOpen, DateBazaar) interval, and bazaar starts on DateBazaar.
@@ -191,24 +195,33 @@ func scanPublicInventoryRecord(scanner interface{ Scan(...any) error }) (domain.
 		equid      int64
 		itemType   string
 		quantity   int64
+		slots      sql.NullInt64
 		dateAdded  time.Time
 		dateOpen   time.Time
 		dateBazaar time.Time
 	)
 	if err := scanner.Scan(&record.GuildBankItemID, &equid, &record.Name, &itemType,
 		&quantity, &record.ClassString, &record.RaceString, &record.MetadataMissing,
-		&dateAdded, &dateOpen, &dateBazaar); err != nil {
+		&slots, &dateAdded, &dateOpen, &dateBazaar); err != nil {
 		return domain.InventoryRecord{}, mapStoreError("scan public inventory row", err)
 	}
 	if record.GuildBankItemID <= 0 || equid < 0 || quantity < 1 {
 		return domain.InventoryRecord{}, fmt.Errorf("mariadb: malformed public inventory row %d", record.GuildBankItemID)
 	}
-	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) {
+	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) &&
+		itemType != string(domain.ItemTypeTradeskill) {
 		return domain.InventoryRecord{}, fmt.Errorf("mariadb: public inventory row %d has invalid item type", record.GuildBankItemID)
 	}
 	record.EQUID = uint64(equid)
 	record.ItemType = domain.ItemType(itemType)
 	record.Quantity = uint32(quantity)
+	if slots.Valid {
+		if slots.Int64 < 0 {
+			return domain.InventoryRecord{}, fmt.Errorf("mariadb: public inventory row %d has a negative slot mask", record.GuildBankItemID)
+		}
+		record.SlotsMask = uint64(slots.Int64)
+		record.SlotsKnown = true
+	}
 	record.DateAdded = utcCalendarDate(dateAdded)
 	record.DateOpen = utcCalendarDate(dateOpen)
 	record.DateBazaar = utcCalendarDate(dateBazaar)

@@ -43,6 +43,11 @@
             {{range .ItemTypeOpts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
           </select>
         </label>
+        <label>Slot
+          <select name="slot">
+            {{range .SlotOpts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
         <label>Status
           <select name="status">
             {{range .StatusOpts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
@@ -102,6 +107,7 @@
               <th scope="col">EQUID</th>
               <th scope="col">Name</th>
               <th scope="col">Type</th>
+              <th scope="col">Slots</th>
               <th scope="col">Qty</th>
               <th scope="col">Availability</th>
               <th scope="col">Location</th>
@@ -120,6 +126,11 @@
               <td class="cell-nowrap mono">{{.EQUID}}</td>
               <td class="cell-nowrap"><a href="/admin/inventory/{{.ID}}?returnTo={{$.SelfURL | urlquery}}">{{.Name}}</a>{{if .UnresolvedIdentity}} <span class="identity-badge" title="No item metadata match; the stored name is authoritative">Unresolved identity</span>{{end}}</td>
               <td class="cell-nowrap">{{.ItemType}}</td>
+              <td class="slots-cell">
+                {{if .SlotsKnown}}
+                  {{if .Slots}}{{range $i, $slot := .Slots}}{{if $i}}, {{end}}<span class="slot-name">{{$slot}}</span>{{end}}{{else}}<span class="muted" aria-hidden="true">—</span><span class="sr-only">No slots</span>{{end}}
+                {{else}}<span class="muted">Unknown</span>{{end}}
+              </td>
               <td class="cell-nowrap">{{.Quantity}}</td>
               <td class="cell-nowrap"><span class="availability-badge availability-{{.Availability}}">{{.AvailabilityLabel}}</span></td>
               <td class="cell-nowrap">{{if .SourceLocation}}{{.SourceLocation}}{{else}}<span class="muted" aria-label="No source location">—</span>{{end}}</td>

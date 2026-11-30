@@ -49,6 +49,9 @@ type InventoryFilter struct {
 	Class    string
 	Race     string
 	ItemType ItemType
+	// Slot is empty when no slot predicate applies. It is one canonical
+	// domain.ItemSlot value, never caller-supplied SQL.
+	Slot ItemSlot
 	// Availability restricts the page to one AvailabilityState.
 	Availability AvailabilityState
 	// Today is the single UTC calendar date the service used to label the rows
@@ -72,6 +75,8 @@ type InventoryRecord struct {
 	ClassString     string
 	RaceString      string
 	MetadataMissing bool
+	SlotsMask       uint64
+	SlotsKnown      bool
 	DateAdded       time.Time
 	DateOpen        time.Time
 	DateBazaar      time.Time
@@ -105,6 +110,8 @@ type PublicInventoryItem struct {
 	ClassString     string
 	RaceString      string
 	MetadataMissing bool
+	SlotsMask       uint64
+	SlotsKnown      bool
 	DateAdded       time.Time
 	DateOpen        time.Time
 	DateBazaar      time.Time

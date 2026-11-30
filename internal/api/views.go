@@ -165,6 +165,7 @@ type inventoryListPageData struct {
 	ClassOptions    []inventorySelectOption
 	RaceOptions     []inventorySelectOption
 	ItemTypeOptions []inventorySelectOption
+	SlotOptions     []inventorySelectOption
 	// AvailabilityOptions mirrors the grid badge labels (Mains/Persona/Bazaar)
 	// while the option values stay the stable availability enum.
 	AvailabilityOptions []inventorySelectOption
@@ -208,6 +209,9 @@ type adminItemView struct {
 	Quantity        uint32
 	ClassText       string
 	RaceText        string
+	Slots           []string
+	SlotsKnown      bool
+	SlotsText       string
 	MetadataMissing bool
 	// UnresolvedIdentity marks the documented placeholder EQUID (4294967295):
 	// the row has no resolved item identity and its stored name is authoritative.
@@ -263,6 +267,7 @@ type adminFilterView struct {
 	Metadata      string
 	LocationGroup string
 	ItemType      string
+	Slot          string
 	Status        string
 	Sort          string
 	PageSize      string
@@ -290,6 +295,7 @@ type adminListPageData struct {
 	Filter         adminFilterView
 	LocationGroups []adminLocationOption
 	ItemTypeOpts   []inventorySelectOption
+	SlotOpts       []inventorySelectOption
 	MetadataOpts   []inventorySelectOption
 	StatusOpts     []inventorySelectOption
 	StatusTabs     []adminStatusTab

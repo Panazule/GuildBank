@@ -32,10 +32,12 @@ func nullableAdminText(value string) *string {
 
 func adminItemResponseOf(item domain.AdminInventoryItem) adminItemResponse {
 	now := time.Now().UTC()
+	slots := service.SlotViewOf(item.SlotsMask, item.SlotsKnown)
 	return adminItemResponse{
 		ID: item.ID, EQUID: item.EQUID, Name: item.Name, ItemType: item.ItemType,
 		Quantity: item.Quantity, ClassString: item.ClassString, RaceString: item.RaceString,
 		MetadataMissing: item.MetadataMissingFg, UnresolvedIdentity: item.HasUnresolvedIdentity(),
+		Slots: slots.Labels, SlotsKnown: slots.Known,
 		SourceLocation: nullableAdminText(item.SourceLocation),
 		LocationGroup:  item.LocationGroup, LocationSort: item.LocationSort,
 		GivenTo:      nullableAdminText(item.GivenTo),
@@ -79,6 +81,7 @@ func adminFilterFrom(c *gin.Context) (domain.AdminInventoryFilter, map[string]st
 		Metadata:      domain.AdminMetadataFilter(strings.TrimSpace(c.Query("metadata"))),
 		LocationGroup: strings.TrimSpace(c.Query("locationGroup")),
 		ItemType:      domain.ItemType(strings.TrimSpace(c.Query("itemType"))),
+		Slot:          domain.ItemSlot(strings.TrimSpace(c.Query("slot"))),
 		Status:        domain.AdminInventoryStatus(strings.TrimSpace(c.Query("status"))),
 		Sort:          domain.AdminInventorySort(strings.TrimSpace(c.Query("sort"))),
 		Page:          1, PageSize: service.AdminDefaultPageSize,
@@ -185,8 +188,10 @@ func createInputFrom(req createItemRequest) (domain.CreateItemInput, *requestErr
 			in.ItemType = domain.ItemTypeItem
 		case "spell":
 			in.ItemType = domain.ItemTypeSpell
+		case "tradeskill":
+			in.ItemType = domain.ItemTypeTradeskill
 		default:
-			fields["itemType"] = "itemType must be Item or Spell"
+			fields["itemType"] = "itemType must be Item, Spell or Tradeskill"
 		}
 	}
 	if !req.EQUID.Set {
@@ -222,6 +227,7 @@ func createInputFrom(req createItemRequest) (domain.CreateItemInput, *requestErr
 	}{
 		{"id", req.ID}, {"dateAdded", req.DateAdded}, {"classString", req.ClassString},
 		{"raceString", req.RaceString}, {"metadataMissing", req.MetadataMissing},
+		{"slots", req.Slots}, {"slotsKnown", req.SlotsKnown},
 		{"locationGroup", req.LocationGroup}, {"locationSort", req.LocationSort},
 		{"nameSort", req.NameSort}, {"deleted", req.Deleted}, {"modAt", req.ModAt},
 		{"modBy", req.ModBy}, {"modByUserId", req.ModByUserID},
@@ -333,6 +339,7 @@ func updateInputFrom(id int64, req updateItemRequest) (domain.UpdateItemInput, *
 		{"id", req.ID}, {"equid", req.EQUID}, {"name", req.Name}, {"itemType", req.ItemType},
 		{"dateAdded", req.DateAdded}, {"classString", req.ClassString},
 		{"raceString", req.RaceString}, {"metadataMissing", req.MetadataMissing},
+		{"slots", req.Slots}, {"slotsKnown", req.SlotsKnown},
 		{"locationGroup", req.LocationGroup}, {"locationSort", req.LocationSort},
 		{"nameSort", req.NameSort}, {"modBy", req.ModBy}, {"modByUserId", req.ModByUserID},
 	}) {

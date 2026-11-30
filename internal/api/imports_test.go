@@ -211,6 +211,9 @@ func (f *fakeImportStore) SelectedTotals(_ context.Context, id int64) (domain.Im
 		if row.ItemType == domain.ItemTypeSpell {
 			totals.SpellRows++
 			totals.SpellQuantity += uint64(row.Quantity)
+		} else if row.ItemType == domain.ItemTypeTradeskill {
+			totals.TradeskillRows++
+			totals.TradeskillQuantity += uint64(row.Quantity)
 		} else {
 			totals.ItemRows++
 			totals.ItemUnits += uint64(row.Quantity)
@@ -218,7 +221,7 @@ func (f *fakeImportStore) SelectedTotals(_ context.Context, id int64) (domain.Im
 	}
 	return totals, nil
 }
-func (f *fakeImportStore) SpellPreview(context.Context, int64) ([]domain.SpellPreview, error) {
+func (f *fakeImportStore) MergePreview(context.Context, int64) ([]domain.MergePreview, error) {
 	return nil, nil
 }
 func (f *fakeImportStore) BeginCommit(context.Context, int64) (service.ImportCommitTx, error) {

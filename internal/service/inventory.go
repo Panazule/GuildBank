@@ -114,8 +114,22 @@ func NormalizeInventoryFilter(filter domain.InventoryFilter) (domain.InventoryFi
 		filter.ItemType = domain.ItemTypeItem
 	case strings.EqualFold(itemType, string(domain.ItemTypeSpell)):
 		filter.ItemType = domain.ItemTypeSpell
+	case strings.EqualFold(itemType, string(domain.ItemTypeTradeskill)):
+		filter.ItemType = domain.ItemTypeTradeskill
 	default:
-		fields["itemType"] = "itemType must be Item, Spell or all"
+		fields["itemType"] = "itemType must be Item, Spell, Tradeskill or all"
+	}
+
+	slot := strings.TrimSpace(string(filter.Slot))
+	switch {
+	case slot == "" || strings.EqualFold(slot, "all"):
+		filter.Slot = ""
+	default:
+		canonical, ok := domain.CanonicalItemSlot(slot)
+		if !ok {
+			fields["slot"] = "slot must be a defined equipment slot or all"
+		}
+		filter.Slot = canonical
 	}
 
 	availability := strings.TrimSpace(string(filter.Availability))
@@ -229,6 +243,8 @@ func publicInventoryItem(record domain.InventoryRecord, today time.Time, baseURL
 		ClassString:     record.ClassString,
 		RaceString:      record.RaceString,
 		MetadataMissing: record.MetadataMissing,
+		SlotsMask:       record.SlotsMask,
+		SlotsKnown:      record.SlotsKnown,
 		DateAdded:       utcDate(record.DateAdded),
 		DateOpen:        utcDate(record.DateOpen),
 		DateBazaar:      utcDate(record.DateBazaar),

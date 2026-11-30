@@ -16,7 +16,7 @@ import (
 // the only place that knows its physical table and column names; the rest of
 // the application consumes domain.Item (PD-19).
 const (
-	itemColumns = `id, name, classes, races`
+	itemColumns = `id, name, classes, races, slots, tradeskills`
 	// itemBatchSize keeps an IN predicate below driver and server limits.
 	itemBatchSize = 500
 	// ItemsPageSize is the default page size for a keyset scan.
@@ -173,27 +173,31 @@ func uniqueEQUIDs(equids []uint64) []uint64 {
 // scanItem maps the approved physical source columns to the logical Item
 // contract:
 //
-//	items.id      -> EQUID
-//	items.name    -> Name
-//	items.classes -> ClassList
-//	items.races   -> RaceList
+//	items.id          -> EQUID
+//	items.name        -> Name
+//	items.classes     -> ClassList
+//	items.races       -> RaceList
+//	items.slots       -> Slots
+//	items.tradeskills -> Tradeskill
 func scanItem(scanner interface{ Scan(...any) error }) (domain.Item, error) {
 	var (
-		id      int64
-		name    sql.NullString
-		classes sql.NullString
-		races   sql.NullString
+		id          int64
+		name        sql.NullString
+		classes     sql.NullString
+		races       sql.NullString
+		slots       sql.NullString
+		tradeskills sql.NullString
 	)
-	if err := scanner.Scan(&id, &name, &classes, &races); err != nil {
+	if err := scanner.Scan(&id, &name, &classes, &races, &slots, &tradeskills); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Item{}, domain.ErrNotFound
 		}
 		return domain.Item{}, fmt.Errorf("mariadb: scan item: %w", err)
 	}
-	return itemFromValues(id, name, classes, races)
+	return itemFromValues(id, name, classes, races, slots, tradeskills)
 }
 
-func itemFromValues(id int64, name, classes, races sql.NullString) (domain.Item, error) {
+func itemFromValues(id int64, name, classes, races sql.NullString, extras ...sql.NullString) (domain.Item, error) {
 	if id < 0 {
 		return domain.Item{}, fmt.Errorf("mariadb: item id %d is negative", id)
 	}
@@ -208,12 +212,48 @@ func itemFromValues(id int64, name, classes, races sql.NullString) (domain.Item,
 	if err != nil {
 		return domain.Item{}, fmt.Errorf("mariadb: item %d: %w", id, err)
 	}
+	var slots sql.NullString
+	var tradeskills sql.NullString
+	if len(extras) > 0 {
+		slots = extras[0]
+	}
+	if len(extras) > 1 {
+		tradeskills = extras[1]
+	}
+	slotMask, err := parseMaskColumn("slots", slots)
+	if err != nil {
+		return domain.Item{}, fmt.Errorf("mariadb: item %d: %w", id, err)
+	}
+	tradeskill, err := parseTradeskillColumn(tradeskills)
+	if err != nil {
+		return domain.Item{}, fmt.Errorf("mariadb: item %d: %w", id, err)
+	}
 	return domain.Item{
-		EQUID:     uint64(id),
-		Name:      name.String,
-		ClassList: classMask,
-		RaceList:  raceMask,
+		EQUID:      uint64(id),
+		Name:       name.String,
+		ClassList:  classMask,
+		RaceList:   raceMask,
+		Slots:      slotMask,
+		Tradeskill: tradeskill,
 	}, nil
+}
+
+// parseTradeskillColumn treats NULL/blank as false, zero as false and every
+// non-zero numeric value as true. The source contract is 0/1, but a non-zero
+// value is classified defensively rather than silently dropping the flag.
+func parseTradeskillColumn(value sql.NullString) (bool, error) {
+	if !value.Valid {
+		return false, nil
+	}
+	raw := strings.TrimSpace(value.String)
+	if raw == "" {
+		return false, nil
+	}
+	flag, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse tradeskills flag %q: %w", raw, err)
+	}
+	return flag != 0, nil
 }
 
 // parseMaskColumn converts the source's LONGTEXT decimal representation into

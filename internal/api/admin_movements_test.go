@@ -309,7 +309,7 @@ func (t *movementFakeTx) LockInventory(ctx context.Context, id int64) (domain.Ad
 	return t.store.GetAdminInventory(ctx, id)
 }
 
-func (t *movementFakeTx) FindActiveSpells(ctx context.Context, equid uint64) ([]domain.AdminInventoryItem, error) {
+func (t *movementFakeTx) FindActiveMergeTargets(ctx context.Context, itemType domain.ItemType, equid uint64) ([]domain.AdminInventoryItem, error) {
 	return nil, nil
 }
 
@@ -338,7 +338,7 @@ func (t *movementFakeTx) InsertInventory(ctx context.Context, rows []domain.Guil
 	return ids, nil
 }
 
-func (t *movementFakeTx) AddSpellQuantity(ctx context.Context, id int64, qty uint32, at time.Time, actor domain.Actor) error {
+func (t *movementFakeTx) AddMergeQuantity(ctx context.Context, id int64, itemType domain.ItemType, qty uint32, at time.Time, actor domain.Actor) error {
 	return nil
 }
 

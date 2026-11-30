@@ -53,6 +53,7 @@ func adminClassText(value string) string {
 func adminItemViewOf(item domain.AdminInventoryItem) adminItemView {
 	now := time.Now().UTC()
 	state := service.Availability(now, item.DateOpen, item.DateBazaar)
+	slots := service.SlotViewOf(item.SlotsMask, item.SlotsKnown)
 	// A movement-derived issued row is a movement, not a lot: it is always
 	// Issued and is returned through its movement route (D5/D6). A removed lot
 	// that carries a recipient is the legacy whole-stack issue; it keeps the
@@ -86,7 +87,8 @@ func adminItemViewOf(item domain.AdminInventoryItem) adminItemView {
 		Quantity: item.Quantity, ClassText: adminClassText(item.ClassString),
 		RaceText: adminClassText(item.RaceString), MetadataMissing: item.MetadataMissingFg,
 		UnresolvedIdentity: item.HasUnresolvedIdentity(),
-		SourceLocation:     item.SourceLocation, LocationGroup: item.LocationGroup,
+		Slots:              slots.Labels, SlotsKnown: slots.Known, SlotsText: slotTextOf(slots),
+		SourceLocation: item.SourceLocation, LocationGroup: item.LocationGroup,
 		LocationGroupLabel: adminGroupLabel(item.LocationGroup),
 		GivenTo:            item.GivenTo, Deleted: item.DeletedFg,
 		// Restore is offered only for a plain administrative removal. An issued
@@ -148,7 +150,7 @@ func adminFilterViewOf(filter domain.AdminInventoryFilter) adminFilterView {
 	view := adminFilterView{
 		Search: filter.Search, GivenTo: filter.GivenTo, Metadata: string(filter.Metadata),
 		LocationGroup: filter.LocationGroup, ItemType: string(filter.ItemType),
-		Status: string(filter.Status), Sort: string(filter.Sort),
+		Slot: string(filter.Slot), Status: string(filter.Status), Sort: string(filter.Sort),
 		PageSize: strconv.Itoa(filter.PageSize),
 	}
 	if filter.ID > 0 {
@@ -165,7 +167,12 @@ func adminItemTypeOptions(selected string) []inventorySelectOption {
 		{Value: "", Label: "All types", Selected: selected == ""},
 		{Value: string(domain.ItemTypeItem), Label: "Items", Selected: selected == string(domain.ItemTypeItem)},
 		{Value: string(domain.ItemTypeSpell), Label: "Spells", Selected: selected == string(domain.ItemTypeSpell)},
+		{Value: string(domain.ItemTypeTradeskill), Label: "Tradeskills", Selected: selected == string(domain.ItemTypeTradeskill)},
 	}
+}
+
+func adminSlotOptions(selected string) []inventorySelectOption {
+	return slotOptions(selected)
 }
 
 func adminMetadataOptions(selected string) []inventorySelectOption {
@@ -263,6 +270,9 @@ func adminListURL(filter domain.AdminInventoryFilter, page int) string {
 	if filter.ItemType != "" {
 		values.Set("itemType", string(filter.ItemType))
 	}
+	if filter.Slot != "" {
+		values.Set("slot", string(filter.Slot))
+	}
 	if filter.Status != "" && filter.Status != domain.AdminStatusActive {
 		values.Set("status", string(filter.Status))
 	}
@@ -293,6 +303,7 @@ func adminListPageOf(page domain.AdminInventoryPage, groups []string) adminListP
 		pageData: pageData{Title: "Admin inventory"},
 		Ready:    true, Items: items, Filter: adminFilterViewOf(filter),
 		ItemTypeOpts: adminItemTypeOptions(string(filter.ItemType)),
+		SlotOpts:     adminSlotOptions(string(filter.Slot)),
 		MetadataOpts: adminMetadataOptions(string(filter.Metadata)),
 		StatusOpts:   adminStatusOptions(string(filter.Status)),
 		SortOpts:     adminSortOptions(filter.Sort),

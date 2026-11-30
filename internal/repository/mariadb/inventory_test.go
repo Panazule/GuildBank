@@ -9,6 +9,16 @@ import (
 	"github.com/Panazule/guildbank/internal/domain"
 )
 
+func TestPublicInventorySlotFilterUsesNormalizedMask(t *testing.T) {
+	where, args := publicInventoryWhere(domain.InventoryFilter{Slot: domain.ItemSlotEar})
+	if !strings.Contains(where, "(SlotsMask & ?) <> 0") {
+		t.Fatalf("where = %q, want slot predicate", where)
+	}
+	if len(args) != 1 || args[0] != uint64(18) {
+		t.Fatalf("args = %#v, want [18]", args)
+	}
+}
+
 func TestPublicInventoryWhereUsesParameterizedPredicates(t *testing.T) {
 	filter := domain.InventoryFilter{
 		Search: "50%_off!", Class: "WAR", Race: "Wood Elf", ItemType: domain.ItemTypeSpell,

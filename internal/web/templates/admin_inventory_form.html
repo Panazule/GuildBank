@@ -20,6 +20,7 @@
         <div><dt>EQUID</dt><dd class="mono">{{.Item.EQUID}}</dd></div>
         <div><dt>Name</dt><dd>{{.Item.Name}}</dd></div>
         <div><dt>Type</dt><dd>{{.Item.ItemType}}</dd></div>
+        <div><dt>Slots</dt><dd class="slots-cell">{{if .Item.SlotsKnown}}{{if .Item.Slots}}{{range $i, $slot := .Item.Slots}}{{if $i}}, {{end}}<span class="slot-name">{{$slot}}</span>{{end}}{{else}}<span class="muted" aria-hidden="true">—</span><span class="sr-only">No slots</span>{{end}}{{else}}<span class="muted">Unknown</span>{{end}}</dd></div>
         <div><dt>Date added (immutable)</dt><dd><time datetime="{{.Item.DateAddedISO}}">{{.Item.DateAddedText}}</time></dd></div>
         <div><dt>Current availability</dt><dd><span class="availability-badge availability-{{.Item.Availability}}">{{.Item.AvailabilityLabel}}</span></dd></div>
       </dl>
@@ -36,6 +37,7 @@
             <select name="itemType" required>
               <option value="Item"{{if eq .Form.ItemType "Item"}} selected{{end}}>Item (single record with quantity)</option>
               <option value="Spell"{{if eq .Form.ItemType "Spell"}} selected{{end}}>Spell (merged quantity)</option>
+              <option value="Tradeskill"{{if eq .Form.ItemType "Tradeskill"}} selected{{end}}>Tradeskill (one record; quantity merged by EQUID)</option>
             </select>
           </label>
           <label>Item name
@@ -69,7 +71,7 @@
       <div class="field-row">
         <label>Quantity
           <input name="quantity" type="text" inputmode="numeric" required value="{{.Form.Quantity}}" aria-describedby="quantity-help">
-          <span class="help" id="quantity-help">One record stores this quantity. Items accept 1-100000; spells merge by EQUID.</span>
+          <span class="help" id="quantity-help">One record stores this quantity. Items accept 1-100000; spells and tradeskills merge by EQUID. Tradeskill rows consolidate regardless of physical stackability. Slots are read from the Items metadata source.</span>
           {{with index .ErrorFields "quantity"}}<span class="field-error">{{.}}</span>{{end}}
         </label>
         <label>Source location

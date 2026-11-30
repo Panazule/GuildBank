@@ -560,78 +560,97 @@ func (s *Store) SelectedTotals(ctx context.Context, batchID int64) (domain.Impor
 		COALESCE(SUM(ItemType='Spell'),0) AS SpellRows,
 		COALESCE(SUM(CASE WHEN ItemType='Spell' THEN Quantity ELSE 0 END),0) AS SpellQuantity,
 		COUNT(DISTINCT CASE WHEN ItemType='Spell' THEN EQUID END) AS DistinctSpells,
+		COALESCE(SUM(ItemType='Tradeskill'),0) AS TradeskillRows,
+		COALESCE(SUM(CASE WHEN ItemType='Tradeskill' THEN Quantity ELSE 0 END),0) AS TradeskillQuantity,
+		COUNT(DISTINCT CASE WHEN ItemType='Tradeskill' THEN EQUID END) AS DistinctTradeskills,
 		COALESCE(SUM(CASE WHEN WarningText IS NOT NULL AND WarningText <> ''
 		                  AND WarningText <> '[]' THEN 1 ELSE 0 END),0) AS WarningRows
 		FROM ImportList WHERE ImportBatchID=? AND SelectedFg=1 AND `+unspecifiedExclusion, batchID).Scan(
 		&totals.SelectedRows, &totals.ItemRows, &totals.ItemUnits, &totals.SpellRows,
-		&totals.SpellQuantity, &totals.DistinctSpells, &totals.WarningRows)
+		&totals.SpellQuantity, &totals.DistinctSpells, &totals.TradeskillRows,
+		&totals.TradeskillQuantity, &totals.DistinctTradeskills, &totals.WarningRows)
 	if err != nil {
 		return domain.ImportTotals{}, mapStoreError("read selected totals", err)
 	}
 	return totals, nil
 }
 
-// SpellPreview reports selected spell aggregates and active merge targets.
+// SpellPreview is retained as a compatibility alias for callers that only need
+// the pre-generalization name. It reports both mergeable types with ItemType set.
 func (s *Store) SpellPreview(ctx context.Context, batchID int64) ([]domain.SpellPreview, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT EQUID, SUM(Quantity), COUNT(*)
-		FROM ImportList WHERE ImportBatchID=? AND SelectedFg=1 AND ItemType='Spell'
+	return s.MergePreview(ctx, batchID)
+}
+
+// MergePreview reports selected spell/tradeskill aggregates and active merge
+// targets. The key includes ItemType so the two mergeable types never combine.
+func (s *Store) MergePreview(ctx context.Context, batchID int64) ([]domain.MergePreview, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ItemType, EQUID, SUM(Quantity), COUNT(*)
+		FROM ImportList WHERE ImportBatchID=? AND SelectedFg=1
+		  AND ItemType IN ('Spell','Tradeskill')
 		  AND `+unspecifiedExclusion+`
-		GROUP BY EQUID ORDER BY EQUID`, batchID)
+		GROUP BY ItemType, EQUID ORDER BY ItemType, EQUID`, batchID)
 	if err != nil {
-		return nil, mapStoreError("read spell preview", err)
+		return nil, mapStoreError("read merge preview", err)
 	}
-	previews := make([]domain.SpellPreview, 0)
+	previews := make([]domain.MergePreview, 0)
 	equids := make([]uint64, 0)
 	for rows.Next() {
-		var preview domain.SpellPreview
-		if err := rows.Scan(&preview.EQUID, &preview.StagedQuantity, &preview.StagedRows); err != nil {
+		var preview domain.MergePreview
+		var itemType string
+		if err := rows.Scan(&itemType, &preview.EQUID, &preview.StagedQuantity, &preview.StagedRows); err != nil {
 			_ = rows.Close()
-			return nil, mapStoreError("scan spell preview", err)
+			return nil, mapStoreError("scan merge preview", err)
 		}
+		preview.ItemType = domain.ItemType(itemType)
 		previews = append(previews, preview)
 		equids = append(equids, preview.EQUID)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, mapStoreError("read spell preview", err)
+		return nil, mapStoreError("read merge preview", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, mapStoreError("close spell preview", err)
+		return nil, mapStoreError("close merge preview", err)
 	}
 	for start := 0; start < len(equids); start += 1000 {
 		end := min(start+1000, len(equids))
-		if err := s.fillActiveSpellTotals(ctx, previews, equids[start:end]); err != nil {
+		if err := s.fillActiveMergeTotals(ctx, previews, equids[start:end]); err != nil {
 			return nil, err
 		}
 	}
 	return previews, nil
 }
 
-func (s *Store) fillActiveSpellTotals(ctx context.Context, previews []domain.SpellPreview, equids []uint64) error {
+func (s *Store) fillActiveMergeTotals(ctx context.Context, previews []domain.MergePreview, equids []uint64) error {
 	args := make([]any, 0, len(equids))
 	placeholders := make([]string, 0, len(equids))
 	for _, equid := range equids {
 		args = append(args, equid)
 		placeholders = append(placeholders, "?")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT GuildBankItemID, EQUID, Quantity
-		FROM GuildBankItems WHERE DeletedFg=0 AND ItemType='Spell' AND EQUID IN (`+
-		strings.Join(placeholders, ",")+`) ORDER BY GuildBankItemID`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT GuildBankItemID, ItemType, EQUID, Quantity
+		FROM GuildBankItems WHERE DeletedFg=0 AND ItemType IN ('Spell','Tradeskill')
+		AND EQUID IN (`+strings.Join(placeholders, ",")+`) ORDER BY GuildBankItemID`, args...)
 	if err != nil {
-		return mapStoreError("read active spells", err)
+		return mapStoreError("read active merge targets", err)
 	}
 	defer rows.Close()
-	byEQUID := make(map[uint64]*domain.SpellPreview, len(previews))
+	type mergeKey struct {
+		itemType domain.ItemType
+		equid    uint64
+	}
+	byKey := make(map[mergeKey]*domain.MergePreview, len(previews))
 	for i := range previews {
-		byEQUID[previews[i].EQUID] = &previews[i]
+		byKey[mergeKey{previews[i].ItemType, previews[i].EQUID}] = &previews[i]
 	}
 	for rows.Next() {
 		var id int64
+		var itemType string
 		var equid, quantity uint64
-		if err := rows.Scan(&id, &equid, &quantity); err != nil {
-			return mapStoreError("scan active spell", err)
+		if err := rows.Scan(&id, &itemType, &equid, &quantity); err != nil {
+			return mapStoreError("scan active merge target", err)
 		}
-		preview, ok := byEQUID[equid]
+		preview, ok := byKey[mergeKey{domain.ItemType(itemType), equid}]
 		if !ok {
 			continue
 		}
@@ -643,7 +662,7 @@ func (s *Store) fillActiveSpellTotals(ctx context.Context, previews []domain.Spe
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return mapStoreError("read active spell rows", err)
+		return mapStoreError("read active merge target rows", err)
 	}
 	return nil
 }

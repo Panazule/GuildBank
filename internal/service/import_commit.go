@@ -14,6 +14,7 @@ import (
 )
 
 type mergePlan struct {
+	itemType domain.ItemType
 	target   domain.GuildBankItem
 	quantity uint32
 	row      domain.ImportRow
@@ -21,16 +22,20 @@ type mergePlan struct {
 }
 
 type commitPlan struct {
-	items            []domain.GuildBankItem
-	newSpells        []domain.GuildBankItem
-	merges           []mergePlan
-	duplicates       []domain.DuplicateSpellTarget
-	warnings         []domain.ImportWarning
-	spellQuantity    uint64
-	itemCount        int
-	itemUnits        uint64
-	newSpellCount    int
-	duplicateRecords int
+	items                []domain.GuildBankItem
+	newSpells            []domain.GuildBankItem
+	newTradeskills       []domain.GuildBankItem
+	merges               []mergePlan
+	duplicates           []domain.DuplicateSpellTarget
+	tradeskillDuplicates []domain.DuplicateTradeskillTarget
+	warnings             []domain.ImportWarning
+	spellQuantity        uint64
+	tradeskillQuantity   uint64
+	itemCount            int
+	itemUnits            uint64
+	newSpellCount        int
+	newTradeskillCount   int
+	duplicateRecords     int
 }
 
 // Commit atomically applies the persisted selection. A deadlock is retried
@@ -158,12 +163,12 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 	equids := make([]uint64, 0)
 	seen := make(map[uint64]bool)
 	for _, row := range rows {
-		if row.ItemType == domain.ItemTypeSpell && !seen[row.EQUID] {
+		if IsMergeableItemType(row.ItemType) && !seen[row.EQUID] {
 			seen[row.EQUID] = true
 			equids = append(equids, row.EQUID)
 		}
 	}
-	active, err := tx.ActiveSpells(equids)
+	active, err := tx.ActiveMergeTargets(equids)
 	if err != nil {
 		return domain.CommitResult{}, err
 	}
@@ -171,7 +176,7 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 	if err != nil {
 		return domain.CommitResult{}, err
 	}
-	if uint64(plan.itemCount+plan.newSpellCount) > ImportMaxRows {
+	if uint64(plan.itemCount+plan.newSpellCount+plan.newTradeskillCount) > ImportMaxRows {
 		return domain.CommitResult{}, domain.NewValidationError("selection",
 			"the selection would create more than 100,000 inventory records")
 	}
@@ -185,8 +190,13 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 			return domain.CommitResult{}, err
 		}
 	}
+	if len(plan.newTradeskills) > 0 {
+		if _, err := tx.InsertTradeskills(plan.newTradeskills); err != nil {
+			return domain.CommitResult{}, err
+		}
+	}
 	for _, merge := range plan.merges {
-		if err := tx.AddSpellQuantity(merge.target.GuildBankItemID, merge.quantity,
+		if err := tx.AddMergeQuantity(merge.target.GuildBankItemID, merge.itemType, merge.quantity,
 			now, actor.UserName, actor.UserID); err != nil {
 			return domain.CommitResult{}, err
 		}
@@ -211,10 +221,14 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 	result := domain.CommitResult{
 		BatchID: batchID, Status: domain.ImportStatusCompleted,
 		ItemRecordsCreated: plan.itemCount, SpellRecordsCreated: plan.newSpellCount,
-		SpellRecordsMerged: len(plan.merges), SpellQuantityAdded: plan.spellQuantity,
-		TotalRecordsAffected:  plan.itemCount + plan.newSpellCount + len(plan.merges),
-		DuplicateSpellTargets: plan.duplicates, Warnings: plan.warnings,
-		DurationMS: elapsed.Milliseconds(),
+		SpellRecordsMerged:       len(plan.merges) - plan.tradeskillMergeCount(),
+		SpellQuantityAdded:       plan.spellQuantity,
+		TradeskillRecordsCreated: plan.newTradeskillCount,
+		TradeskillRecordsMerged:  plan.tradeskillMergeCount(),
+		TradeskillQuantityAdded:  plan.tradeskillQuantity,
+		TotalRecordsAffected:     plan.itemCount + plan.newSpellCount + plan.newTradeskillCount + len(plan.merges),
+		DuplicateSpellTargets:    plan.duplicates, DuplicateTradeskillTargets: plan.tradeskillDuplicates,
+		Warnings: plan.warnings, DurationMS: elapsed.Milliseconds(),
 	}
 	if result.DurationMS == 0 && time.Since(started) > 0 {
 		result.DurationMS = time.Since(started).Milliseconds()
@@ -222,6 +236,8 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 	s.logger.Info("import batch committed", "batch_id", batchID,
 		"user_id", actor.UserID, "items", result.ItemRecordsCreated,
 		"new_spells", result.SpellRecordsCreated, "merged_spells", result.SpellRecordsMerged,
+		"new_tradeskills", result.TradeskillRecordsCreated,
+		"merged_tradeskills", result.TradeskillRecordsMerged,
 		"duration_ms", result.DurationMS, "request_id", correlationID)
 	return result, nil
 }
@@ -229,30 +245,40 @@ func (s *ImportService) commitAttempt(ctx context.Context, batchID int64, actor 
 func buildCommitPlan(rows []domain.ImportRow, active []domain.GuildBankItem,
 	metadata map[uint64]ItemMetadata, actor domain.Actor, now time.Time,
 	openDays, bazaarDays int) (commitPlan, error) {
+	if err := revalidateStagedClassification(rows, metadata); err != nil {
+		return commitPlan{}, err
+	}
 	dates := dateFields(now, openDays, bazaarDays)
 	var plan commitPlan
-	activeByEQUID := make(map[uint64][]domain.GuildBankItem)
-	for _, item := range active {
-		activeByEQUID[item.EQUID] = append(activeByEQUID[item.EQUID], item)
+	type mergeKey struct {
+		itemType domain.ItemType
+		equid    uint64
 	}
-	for _, targets := range activeByEQUID {
+	activeByKey := make(map[mergeKey][]domain.GuildBankItem)
+	for _, item := range active {
+		key := mergeKey{item.ItemType, item.EQUID}
+		activeByKey[key] = append(activeByKey[key], item)
+	}
+	for _, targets := range activeByKey {
 		sort.Slice(targets, func(i, j int) bool {
 			return targets[i].GuildBankItemID < targets[j].GuildBankItemID
 		})
 	}
-	type spellAggregate struct {
+	type mergeAggregate struct {
+		itemType domain.ItemType
 		first    domain.ImportRow
 		quantity uint64
 	}
-	spells := make(map[uint64]*spellAggregate)
-	spellOrder := make([]uint64, 0)
+	aggregates := make(map[mergeKey]*mergeAggregate)
+	order := make([]mergeKey, 0)
 	for _, row := range rows {
-		if row.ItemType == domain.ItemTypeSpell {
-			aggregate, ok := spells[row.EQUID]
+		if IsMergeableItemType(row.ItemType) {
+			key := mergeKey{row.ItemType, row.EQUID}
+			aggregate, ok := aggregates[key]
 			if !ok {
-				aggregate = &spellAggregate{first: row}
-				spells[row.EQUID] = aggregate
-				spellOrder = append(spellOrder, row.EQUID)
+				aggregate = &mergeAggregate{itemType: row.ItemType, first: row}
+				aggregates[key] = aggregate
+				order = append(order, key)
 			}
 			aggregate.quantity += uint64(row.Quantity)
 			continue
@@ -261,10 +287,12 @@ func buildCommitPlan(rows []domain.ImportRow, active []domain.GuildBankItem,
 		name := row.Name
 		classString, raceString := "", ""
 		missing := true
+		slotsMask, slotsKnown := uint64(0), false
 		if item.EQUID != 0 {
 			name = item.Name
 			classString, raceString = item.ClassString, item.RaceString
 			missing = item.MetadataMissing
+			slotsMask, slotsKnown = item.SlotsMask, item.SlotsKnown
 		}
 		// QTY-01/QTY-03: one inventory row per staged item line carries the line
 		// quantity. Items are never merged into an existing row, so a later
@@ -272,6 +300,7 @@ func buildCommitPlan(rows []domain.ImportRow, active []domain.GuildBankItem,
 		plan.items = append(plan.items, domain.GuildBankItem{
 			ItemType: domain.ItemTypeItem, EQUID: row.EQUID, MetadataMissingFg: missing,
 			Name: name, ClassString: classString, RaceString: raceString,
+			SlotsMask: slotsMask, SlotsKnown: slotsKnown,
 			DateAdded: dates.added, DateOpen: dates.open, DateBazaar: dates.bazaar,
 			Quantity: row.Quantity, SourceLocation: row.LocationRaw, DeletedFg: false,
 			LocationGroup: row.LocationGroup, LocationSort: row.LocationSort,
@@ -281,28 +310,28 @@ func buildCommitPlan(rows []domain.ImportRow, active []domain.GuildBankItem,
 		plan.itemCount++
 		plan.itemUnits += uint64(row.Quantity)
 	}
-	for _, equid := range spellOrder {
-		aggregate := spells[equid]
+	for _, key := range order {
+		aggregate := aggregates[key]
 		if aggregate.quantity > math.MaxUint32 {
-			return commitPlan{}, domain.NewValidationError("selection", "spell quantity exceeds the storage range")
+			return commitPlan{}, domain.NewValidationError("selection",
+				fmt.Sprintf("%s quantity exceeds the storage range", key.itemType))
 		}
-		item := metadata[equid]
+		item := metadata[key.equid]
 		missing := item.EQUID == 0 || item.MetadataMissing
-		// DEFECT-01: a spell row uses exactly the same Items metadata rule as
-		// an item row. The resolved Items row supplies the authoritative name
-		// and the decoded class/race strings; only an unresolved EQUID keeps
-		// the imported name with blank metadata (AM-01/AM-02).
 		name := aggregate.first.Name
 		classString, raceString := "", ""
+		slotsMask, slotsKnown := uint64(0), false
 		if !missing {
 			name = item.Name
 			classString, raceString = item.ClassString, item.RaceString
+			slotsMask, slotsKnown = item.SlotsMask, item.SlotsKnown
 		}
-		targets := activeByEQUID[equid]
+		targets := activeByKey[key]
 		if len(targets) == 0 {
-			plan.newSpells = append(plan.newSpells, domain.GuildBankItem{
-				ItemType: domain.ItemTypeSpell, EQUID: equid, MetadataMissingFg: missing,
+			row := domain.GuildBankItem{
+				ItemType: key.itemType, EQUID: key.equid, MetadataMissingFg: missing,
 				Name: name, ClassString: classString, RaceString: raceString,
+				SlotsMask: slotsMask, SlotsKnown: slotsKnown,
 				DateAdded: dates.added, DateOpen: dates.open,
 				DateBazaar: dates.bazaar, Quantity: uint32(aggregate.quantity),
 				SourceLocation: aggregate.first.LocationRaw, DeletedFg: false,
@@ -310,30 +339,84 @@ func buildCommitPlan(rows []domain.ImportRow, active []domain.GuildBankItem,
 				LocationSort:  aggregate.first.LocationSort,
 				ModAt:         now.UTC(), ModBy: actor.UserName, ModByUserID: &actor.UserID,
 				NameSort: TruncateRunes(NaturalSortKey(name), 160),
-			})
-			plan.newSpellCount++
-			plan.spellQuantity += aggregate.quantity
+			}
+			if key.itemType == domain.ItemTypeTradeskill {
+				plan.newTradeskills = append(plan.newTradeskills, row)
+				plan.newTradeskillCount++
+				plan.tradeskillQuantity += aggregate.quantity
+			} else {
+				plan.newSpells = append(plan.newSpells, row)
+				plan.newSpellCount++
+				plan.spellQuantity += aggregate.quantity
+			}
 			continue
 		}
 		target := targets[0]
 		if len(targets) > 1 {
-			plan.duplicates = append(plan.duplicates, domain.DuplicateSpellTarget{
-				EQUID: equid, MergedInto: target.GuildBankItemID,
-			})
-			plan.warnings = append(plan.warnings, domain.ImportWarning{
-				Code: "duplicate_spell_target", Field: "EQUID", EQUID: equid,
-				Detail: fmt.Sprintf("%d active spell rows matched; quantity added to the lowest ID %d",
-					len(targets), target.GuildBankItemID),
-			})
+			if key.itemType == domain.ItemTypeTradeskill {
+				plan.tradeskillDuplicates = append(plan.tradeskillDuplicates, domain.DuplicateTradeskillTarget{
+					EQUID: key.equid, MergedInto: target.GuildBankItemID,
+				})
+				plan.warnings = append(plan.warnings, domain.ImportWarning{
+					Code: "duplicate_tradeskill_target", Field: "EQUID", EQUID: key.equid,
+					Detail: fmt.Sprintf("%d active tradeskill rows matched; quantity added to the lowest ID %d",
+						len(targets), target.GuildBankItemID),
+				})
+			} else {
+				plan.duplicates = append(plan.duplicates, domain.DuplicateSpellTarget{
+					EQUID: key.equid, MergedInto: target.GuildBankItemID,
+				})
+				plan.warnings = append(plan.warnings, domain.ImportWarning{
+					Code: "duplicate_spell_target", Field: "EQUID", EQUID: key.equid,
+					Detail: fmt.Sprintf("%d active spell rows matched; quantity added to the lowest ID %d",
+						len(targets), target.GuildBankItemID),
+				})
+			}
 			plan.duplicateRecords += len(targets) - 1
 		}
 		plan.merges = append(plan.merges, mergePlan{
-			target: target, quantity: uint32(aggregate.quantity),
+			itemType: key.itemType, target: target, quantity: uint32(aggregate.quantity),
 			row: aggregate.first, oldQty: target.Quantity,
 		})
-		plan.spellQuantity += aggregate.quantity
+		if key.itemType == domain.ItemTypeTradeskill {
+			plan.tradeskillQuantity += aggregate.quantity
+		} else {
+			plan.spellQuantity += aggregate.quantity
+		}
 	}
 	return plan, nil
+}
+
+// revalidateStagedClassification prevents an already-reviewed batch from
+// committing a category that the current source contradicts. Missing metadata
+// keeps the staged fallback because there is no source fact to compare.
+func revalidateStagedClassification(rows []domain.ImportRow, metadata map[uint64]ItemMetadata) error {
+	for _, row := range rows {
+		item, ok := metadata[row.EQUID]
+		if !ok || item.EQUID != row.EQUID || item.MetadataMissing {
+			continue
+		}
+		expected := ClassifyItem(row.Name, item.Tradeskill)
+		if row.ItemType != expected {
+			return domain.NewValidationError("selection",
+				fmt.Sprintf("source classification changed for %s; re-upload the batch", row.Name))
+		}
+	}
+	return nil
+}
+
+func (p commitPlan) spellMergeCount() int {
+	return len(p.merges) - p.tradeskillMergeCount()
+}
+
+func (p commitPlan) tradeskillMergeCount() int {
+	count := 0
+	for _, merge := range p.merges {
+		if merge.itemType == domain.ItemTypeTradeskill {
+			count++
+		}
+	}
+	return count
 }
 
 type commitDates struct {
@@ -360,14 +443,20 @@ func commitAuditEntries(batchID int64, actor domain.Actor, plan commitPlan,
 		"status": domain.ImportStatusCompleted, "selectedRows": selectedRows,
 		"itemUnits": plan.itemUnits, "itemRecords": plan.itemCount,
 		"spellsCreated": plan.newSpellCount,
-		"spellsMerged":  len(plan.merges), "spellQuantity": plan.spellQuantity,
+		"spellsMerged":  plan.spellMergeCount(), "spellQuantity": plan.spellQuantity,
+		"tradeskillsCreated":    plan.newTradeskillCount,
+		"tradeskillsMerged":     plan.tradeskillMergeCount(),
+		"tradeskillQuantity":    plan.tradeskillQuantity,
 		"duplicateSpellRecords": plan.duplicateRecords,
 		"durationMs":            elapsed.Milliseconds(),
 	})
 	createdSummary, _ := json.Marshal(map[string]any{
 		"itemUnits": plan.itemUnits, "itemRecords": plan.itemCount,
-		"spellsCreated": plan.newSpellCount,
-		"spellsMerged":  len(plan.merges), "batchId": batchID,
+		"spellsCreated":      plan.newSpellCount,
+		"spellsMerged":       plan.spellMergeCount(),
+		"tradeskillsCreated": plan.newTradeskillCount,
+		"tradeskillsMerged":  plan.tradeskillMergeCount(),
+		"batchId":            batchID,
 	})
 	entries := []domain.AuditEntry{
 		{
@@ -391,6 +480,7 @@ func commitAuditEntries(batchID int64, actor domain.Actor, plan commitPlan,
 			"quantity": uint64(merge.oldQty) + uint64(merge.quantity),
 			"modAt":    now.UTC(), "modBy": actor.UserName, "modByUserId": actor.UserID,
 			"batchId": batchID, "importId": merge.row.ImportID,
+			"itemType":    string(merge.itemType),
 			"locationRaw": merge.row.LocationRaw, "stagedQuantity": merge.quantity,
 		})
 		entries = append(entries, domain.AuditEntry{

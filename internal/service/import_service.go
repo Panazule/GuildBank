@@ -35,7 +35,7 @@ type ImportStore interface {
 	AllRows(ctx context.Context, batchID int64) ([]domain.ImportRow, error)
 	ReplaceSelection(ctx context.Context, batchID int64, ids []int64) error
 	SelectedTotals(ctx context.Context, batchID int64) (domain.ImportTotals, error)
-	SpellPreview(ctx context.Context, batchID int64) ([]domain.SpellPreview, error)
+	MergePreview(ctx context.Context, batchID int64) ([]domain.MergePreview, error)
 	BeginCommit(ctx context.Context, batchID int64) (ImportCommitTx, error)
 	RecoverInterrupted(ctx context.Context) (int, error)
 	Ready() bool
@@ -45,10 +45,11 @@ type ImportStore interface {
 type ImportCommitTx interface {
 	Batch() domain.ImportBatch
 	SelectedRows() ([]domain.ImportRow, error)
-	ActiveSpells(equids []uint64) ([]domain.GuildBankItem, error)
+	ActiveMergeTargets(equids []uint64) ([]domain.GuildBankItem, error)
 	InsertItems(rows []domain.GuildBankItem) ([]int64, error)
 	InsertSpells(rows []domain.GuildBankItem) ([]int64, error)
-	AddSpellQuantity(id int64, qty uint32, at time.Time, actorName string, actorID int64) error
+	InsertTradeskills(rows []domain.GuildBankItem) ([]int64, error)
+	AddMergeQuantity(id int64, itemType domain.ItemType, qty uint32, at time.Time, actorName string, actorID int64) error
 	ReplaceRowWarnings(warnings map[int64][]domain.ImportWarning) error
 	WriteAudit(entries []domain.AuditEntry) error
 	MarkCompleted() error
@@ -232,7 +233,7 @@ func (s *ImportService) Summary(ctx context.Context, batchID int64) (domain.Impo
 	if err != nil {
 		return domain.ImportSummary{}, err
 	}
-	previews, err := s.store.SpellPreview(ctx, batchID)
+	previews, err := s.store.MergePreview(ctx, batchID)
 	if err != nil {
 		return domain.ImportSummary{}, err
 	}
@@ -248,7 +249,9 @@ func (s *ImportService) Summary(ctx context.Context, batchID int64) (domain.Impo
 		StagedRows: stagedRows, ItemRows: totals.ItemRows,
 		ItemUnits: totals.ItemUnits, SpellRows: totals.SpellRows,
 		SpellQuantity: totals.SpellQuantity, DistinctSpells: totals.DistinctSpells,
-		WarningRows: totals.WarningRows, TotalLocations: len(locations),
+		TradeskillRows: totals.TradeskillRows, TradeskillQuantity: totals.TradeskillQuantity,
+		DistinctTradeskills: totals.DistinctTradeskills,
+		WarningRows:         totals.WarningRows, TotalLocations: len(locations),
 	}
 	for _, location := range locations {
 		if location.SelectedCount > 0 {
@@ -256,13 +259,22 @@ func (s *ImportService) Summary(ctx context.Context, batchID int64) (domain.Impo
 		}
 	}
 	for _, preview := range previews {
-		if preview.MergeTargetID == nil {
-			summary.NewSpells++
-		} else {
-			summary.MergedSpells++
+		switch preview.ItemType {
+		case domain.ItemTypeTradeskill:
+			if preview.MergeTargetID == nil {
+				summary.NewTradeskills++
+			} else {
+				summary.MergedTradeskills++
+			}
+		default:
+			if preview.MergeTargetID == nil {
+				summary.NewSpells++
+			} else {
+				summary.MergedSpells++
+			}
 		}
 	}
-	summary.InventoryRecordsToCreate = uint64(summary.ItemRows) + uint64(summary.NewSpells)
-	summary.TotalRecordsToImport = uint64(summary.ItemRows) + uint64(summary.DistinctSpells)
+	summary.InventoryRecordsToCreate = uint64(summary.ItemRows) + uint64(summary.NewSpells) + uint64(summary.NewTradeskills)
+	summary.TotalRecordsToImport = uint64(summary.ItemRows) + uint64(summary.DistinctSpells) + uint64(summary.DistinctTradeskills)
 	return summary, nil
 }

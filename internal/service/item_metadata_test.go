@@ -122,6 +122,31 @@ func TestItemMetadataServiceMissingMetadataPreservesIdentity(t *testing.T) {
 		t.Fatalf("warning = %+v, want EQUID/999999/detail", warning)
 	}
 }
+func TestItemMetadataServiceCarriesSlotsAndTradeskill(t *testing.T) {
+	store := &fakeItemMetadataReader{items: map[uint64]domain.Item{
+		24576: {EQUID: 24576, Name: "Dual Wield Component", Slots: 24576, Tradeskill: true},
+	}}
+	got, err := NewItemMetadataService(store).Resolve(context.Background(),
+		domain.ItemReference{EQUID: 24576, Name: "Dual Wield Component"})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if !got.SlotsKnown || got.SlotsMask != 24576 || !got.Tradeskill || got.MetadataMissing {
+		t.Fatalf("metadata = %+v, want known mask 24576 and tradeskill", got)
+	}
+}
+
+func TestItemMetadataServiceMissingLeavesSlotsUnknown(t *testing.T) {
+	got, err := NewItemMetadataService(&fakeItemMetadataReader{}).Resolve(context.Background(),
+		domain.ItemReference{EQUID: 42, Name: "Missing"})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got.SlotsKnown || got.SlotsMask != 0 || got.Tradeskill {
+		t.Fatalf("missing metadata = %+v, want unknown slots and no tradeskill", got)
+	}
+}
+
 func TestItemMetadataServiceCarriesMaskWarnings(t *testing.T) {
 	store := &fakeItemMetadataReader{items: map[uint64]domain.Item{
 		7: {

@@ -93,6 +93,7 @@ type AdminInventoryFilter struct {
 	Metadata      AdminMetadataFilter
 	LocationGroup string
 	ItemType      ItemType
+	Slot          ItemSlot
 	Status        AdminInventoryStatus
 	Sort          AdminInventorySort
 	Page          int
@@ -110,6 +111,8 @@ type AdminInventoryItem struct {
 	ClassString       string
 	RaceString        string
 	MetadataMissingFg bool
+	SlotsMask         uint64
+	SlotsKnown        bool
 	SourceLocation    string
 	LocationGroup     string
 	LocationSort      string

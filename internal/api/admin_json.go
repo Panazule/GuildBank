@@ -203,14 +203,17 @@ type createItemRequest struct {
 	ClassString     *json.RawMessage `json:"classString"`
 	RaceString      *json.RawMessage `json:"raceString"`
 	MetadataMissing *json.RawMessage `json:"metadataMissing"`
-	LocationGroup   *json.RawMessage `json:"locationGroup"`
-	LocationSort    *json.RawMessage `json:"locationSort"`
-	NameSort        *json.RawMessage `json:"nameSort"`
-	Deleted         *json.RawMessage `json:"deleted"`
-	ModAt           *json.RawMessage `json:"modAt"`
-	ModBy           *json.RawMessage `json:"modBy"`
-	ModByUserID     *json.RawMessage `json:"modByUserId"`
-	Availability    *json.RawMessage `json:"availability"`
+	Slots           *json.RawMessage `json:"slots"`
+	SlotsKnown      *json.RawMessage `json:"slotsKnown"`
+
+	LocationGroup *json.RawMessage `json:"locationGroup"`
+	LocationSort  *json.RawMessage `json:"locationSort"`
+	NameSort      *json.RawMessage `json:"nameSort"`
+	Deleted       *json.RawMessage `json:"deleted"`
+	ModAt         *json.RawMessage `json:"modAt"`
+	ModBy         *json.RawMessage `json:"modBy"`
+	ModByUserID   *json.RawMessage `json:"modByUserId"`
+	Availability  *json.RawMessage `json:"availability"`
 }
 
 // updateItemRequest is the update DTO. Quantity is deliberately absent: the
@@ -236,11 +239,14 @@ type updateItemRequest struct {
 	ClassString     *json.RawMessage `json:"classString"`
 	RaceString      *json.RawMessage `json:"raceString"`
 	MetadataMissing *json.RawMessage `json:"metadataMissing"`
-	LocationGroup   *json.RawMessage `json:"locationGroup"`
-	LocationSort    *json.RawMessage `json:"locationSort"`
-	NameSort        *json.RawMessage `json:"nameSort"`
-	ModBy           *json.RawMessage `json:"modBy"`
-	ModByUserID     *json.RawMessage `json:"modByUserId"`
+	Slots           *json.RawMessage `json:"slots"`
+	SlotsKnown      *json.RawMessage `json:"slotsKnown"`
+
+	LocationGroup *json.RawMessage `json:"locationGroup"`
+	LocationSort  *json.RawMessage `json:"locationSort"`
+	NameSort      *json.RawMessage `json:"nameSort"`
+	ModBy         *json.RawMessage `json:"modBy"`
+	ModByUserID   *json.RawMessage `json:"modByUserId"`
 }
 
 type adminItemResponse struct {
@@ -252,6 +258,8 @@ type adminItemResponse struct {
 	ClassString     string          `json:"classString"`
 	RaceString      string          `json:"raceString"`
 	MetadataMissing bool            `json:"metadataMissing"`
+	Slots           []string        `json:"slots"`
+	SlotsKnown      bool            `json:"slotsKnown"`
 	// UnresolvedIdentity reports the documented placeholder EQUID (4294967295):
 	// the row has no resolved identity and its stored name is authoritative.
 	UnresolvedIdentity bool                     `json:"unresolvedIdentity"`

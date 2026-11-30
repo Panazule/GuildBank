@@ -43,8 +43,9 @@ const (
 // New warning codes for manual inventory writes. The existing
 // ItemWarningMetadataMissing is reused unchanged.
 const (
-	ItemWarningLocationUnrecognized = "location_unrecognized"
-	ItemWarningDuplicateSpellTarget = "duplicate_spell_target"
+	ItemWarningLocationUnrecognized      = "location_unrecognized"
+	ItemWarningDuplicateSpellTarget      = "duplicate_spell_target"
+	ItemWarningDuplicateTradeskillTarget = "duplicate_tradeskill_target"
 	// ItemWarningNameMismatch is the non-fatal advisory raised when a manual
 	// create supplies a name that differs from the resolved metadata name. The
 	// metadata name is still stored; the warning only explains which name won.
@@ -122,9 +123,9 @@ type AdminStore interface {
 // implementation owns the advisory lock, the connection and the transaction.
 type AdminWriteTx interface {
 	LockInventory(ctx context.Context, id int64) (domain.AdminInventoryItem, error)
-	FindActiveSpells(ctx context.Context, equid uint64) ([]domain.AdminInventoryItem, error)
+	FindActiveMergeTargets(ctx context.Context, itemType domain.ItemType, equid uint64) ([]domain.AdminInventoryItem, error)
 	InsertInventory(ctx context.Context, rows []domain.GuildBankItem) ([]int64, error)
-	AddSpellQuantity(ctx context.Context, id int64, qty uint32, at time.Time, actor domain.Actor) error
+	AddMergeQuantity(ctx context.Context, id int64, itemType domain.ItemType, qty uint32, at time.Time, actor domain.Actor) error
 	UpdateInventory(ctx context.Context, in domain.AdminUpdateRow) error
 	SetDeleted(ctx context.Context, id int64, deleted bool, at time.Time, actor domain.Actor) error
 	InsertMovement(ctx context.Context, movement domain.InventoryMovement) (int64, error)
@@ -290,8 +291,22 @@ func NormalizeAdminInventoryFilter(filter domain.AdminInventoryFilter) (domain.A
 		filter.ItemType = domain.ItemTypeItem
 	case strings.EqualFold(itemType, string(domain.ItemTypeSpell)):
 		filter.ItemType = domain.ItemTypeSpell
+	case strings.EqualFold(itemType, string(domain.ItemTypeTradeskill)):
+		filter.ItemType = domain.ItemTypeTradeskill
 	default:
-		fields["itemType"] = "itemType must be Item, Spell or all"
+		fields["itemType"] = "itemType must be Item, Spell, Tradeskill or all"
+	}
+
+	slot := strings.TrimSpace(string(filter.Slot))
+	switch {
+	case slot == "" || strings.EqualFold(slot, "all"):
+		filter.Slot = ""
+	default:
+		canonical, ok := domain.CanonicalItemSlot(slot)
+		if !ok {
+			fields["slot"] = "slot must be a defined equipment slot or all"
+		}
+		filter.Slot = canonical
 	}
 
 	switch filter.Status {
@@ -442,16 +457,12 @@ func withIdentityUnresolvedWarning(warnings []ItemWarning, name string) []ItemWa
 func (s *AdminInventoryService) prepareCreate(ctx context.Context, in domain.CreateItemInput) (domain.CreateItemInput, domain.GuildBankItem, []ItemWarning, error) {
 	fields := make(map[string]string)
 	switch in.ItemType {
-	case domain.ItemTypeItem:
-		if in.Quantity < 1 || uint64(in.Quantity) > uint64(AdminMaxItemQuantity) {
-			fields["quantity"] = fmt.Sprintf("quantity must be between 1 and %d for an item", AdminMaxItemQuantity)
-		}
-	case domain.ItemTypeSpell:
+	case domain.ItemTypeItem, domain.ItemTypeSpell, domain.ItemTypeTradeskill:
 		if in.Quantity < 1 {
 			fields["quantity"] = "quantity must be at least 1"
 		}
 	default:
-		fields["itemType"] = "itemType must be Item or Spell"
+		fields["itemType"] = "itemType must be Item, Spell or Tradeskill"
 	}
 	in.Name = adminText("name", in.Name, AdminMaxNameRunes, false, fields)
 	// Name-first identity (owner decision 2026-11-26): an omitted EQUID is
@@ -510,6 +521,25 @@ func (s *AdminInventoryService) prepareCreate(ctx context.Context, in domain.Cre
 	meta, err := s.metadata.Resolve(ctx, domain.ItemReference{EQUID: in.EQUID, Name: in.Name})
 	if err != nil {
 		return in, domain.GuildBankItem{}, nil, err
+	}
+	// The source is authoritative when it is present. A source-flagged
+	// tradeskill overrides a submitted Item or Spell; a submitted Tradeskill
+	// against a resolved non-tradeskill row is a field error. Missing metadata
+	// keeps the submitted category because there is no source fact to compare.
+	if !meta.MetadataMissing {
+		if meta.Tradeskill {
+			in.ItemType = domain.ItemTypeTradeskill
+		} else if in.ItemType == domain.ItemTypeTradeskill {
+			return in, domain.GuildBankItem{}, nil,
+				domain.NewValidationError("itemType", "the resolved item is not a tradeskill")
+		}
+	}
+	// The quantity cap is applied after the authoritative type is known, so a
+	// legitimate tradeskill quantity is not rejected because the caller first
+	// selected Item.
+	if in.ItemType == domain.ItemTypeItem && uint64(in.Quantity) > uint64(AdminMaxItemQuantity) {
+		return in, domain.GuildBankItem{}, nil, domain.NewValidationError("quantity",
+			fmt.Sprintf("quantity must be between 1 and %d for an item", AdminMaxItemQuantity))
 	}
 	name := meta.Name
 	classString, raceString := meta.ClassString, meta.RaceString
@@ -593,6 +623,7 @@ func (s *AdminInventoryService) prepareCreate(ctx context.Context, in domain.Cre
 	row := domain.GuildBankItem{
 		ItemType: in.ItemType, EQUID: in.EQUID, MetadataMissingFg: missing,
 		Name: name, ClassString: classString, RaceString: raceString,
+		SlotsMask: meta.SlotsMask, SlotsKnown: meta.SlotsKnown,
 		DateAdded: added, DateOpen: open, DateBazaar: bazaar, Quantity: in.Quantity,
 		SourceLocation: in.SourceLocation.String(), LocationGroup: location.Group,
 		LocationSort: TruncateRunes(location.Sort, 80),
@@ -617,34 +648,43 @@ func (s *AdminInventoryService) createAttempt(ctx context.Context, in domain.Cre
 		}
 	}()
 
-	if row.ItemType == domain.ItemTypeSpell && !domain.IsUnresolvedEQUID(row.EQUID) {
-		spells, err := tx.FindActiveSpells(ctx, row.EQUID)
+	if IsMergeableItemType(row.ItemType) && !domain.IsUnresolvedEQUID(row.EQUID) {
+		targets, err := tx.FindActiveMergeTargets(ctx, row.ItemType, row.EQUID)
 		if err != nil {
 			return AdminWriteResult{}, err
 		}
-		if len(spells) > 0 {
+		if len(targets) > 0 {
 			if in.DateOpen.Set {
 				return AdminWriteResult{}, domain.NewValidationError("dateOpen",
-					"a spell that merges into an existing row cannot set dateOpen")
+					fmt.Sprintf("a %s that merges into an existing row cannot set dateOpen",
+						strings.ToLower(string(row.ItemType))))
 			}
 			if in.DateBazaar.Set {
 				return AdminWriteResult{}, domain.NewValidationError("dateBazaar",
-					"a spell that merges into an existing row cannot set dateBazaar")
+					fmt.Sprintf("a %s that merges into an existing row cannot set dateBazaar",
+						strings.ToLower(string(row.ItemType))))
 			}
-			target := spells[0]
-			if len(spells) > 1 {
+			target := targets[0]
+			if len(targets) > 1 {
+				warningCode := ItemWarningDuplicateSpellTarget
+				noun := "spell"
+				if row.ItemType == domain.ItemTypeTradeskill {
+					warningCode = ItemWarningDuplicateTradeskillTarget
+					noun = "tradeskill"
+				}
 				warnings = append(warnings, ItemWarning{
-					Code: ItemWarningDuplicateSpellTarget, Field: "equid",
-					Detail: fmt.Sprintf("%d active spell rows matched; quantity added to the lowest ID %d",
-						len(spells), target.ID),
+					Code: warningCode, Field: "equid",
+					Detail: fmt.Sprintf("%d active %s rows matched; quantity added to the lowest ID %d",
+						len(targets), noun, target.ID),
 				})
 			}
 			sum := uint64(target.Quantity) + uint64(in.Quantity)
 			if sum > math.MaxUint32 {
 				return AdminWriteResult{}, domain.NewValidationError("quantity",
-					"the merged spell quantity exceeds the storage range")
+					fmt.Sprintf("the merged %s quantity exceeds the storage range",
+						strings.ToLower(string(row.ItemType))))
 			}
-			if err := tx.AddSpellQuantity(ctx, target.ID, in.Quantity, row.ModAt, in.Actor); err != nil {
+			if err := tx.AddMergeQuantity(ctx, target.ID, row.ItemType, in.Quantity, row.ModAt, in.Actor); err != nil {
 				return AdminWriteResult{}, err
 			}
 			movement := newMovement(target, domain.MovementReceive, in.Quantity, uint32(sum),
@@ -654,7 +694,7 @@ func (s *AdminInventoryService) createAttempt(ctx context.Context, in domain.Cre
 				return AdminWriteResult{}, err
 			}
 			movement.MovementID = movementID
-			entry, err := spellMergeAudit(target, uint32(sum), in, movement, row.ModAt)
+			entry, err := mergeQuantityAudit(target, uint32(sum), in, movement, row.ItemType, row.ModAt)
 			if err != nil {
 				return AdminWriteResult{}, err
 			}
@@ -722,8 +762,10 @@ func adminItemFromRow(row domain.GuildBankItem, id int64) domain.AdminInventoryI
 	return domain.AdminInventoryItem{
 		ID: id, EQUID: row.EQUID, Name: row.Name, ItemType: row.ItemType,
 		Quantity: row.Quantity, ClassString: row.ClassString, RaceString: row.RaceString,
-		MetadataMissingFg: row.MetadataMissingFg, SourceLocation: row.SourceLocation,
-		LocationGroup: row.LocationGroup, LocationSort: row.LocationSort,
+		MetadataMissingFg: row.MetadataMissingFg,
+		SlotsMask:         row.SlotsMask, SlotsKnown: row.SlotsKnown,
+		SourceLocation: row.SourceLocation,
+		LocationGroup:  row.LocationGroup, LocationSort: row.LocationSort,
 		GivenTo: row.GivenTo, DeletedFg: row.DeletedFg, NameSort: row.NameSort,
 		DateAdded: row.DateAdded, DateOpen: row.DateOpen, DateBazaar: row.DateBazaar,
 		ModAt: row.ModAt, ModBy: row.ModBy, ModByUserID: row.ModByUserID,
@@ -765,14 +807,15 @@ func createAudit(row domain.GuildBankItem, in domain.CreateItemInput, ids []int6
 	}, nil
 }
 
-// spellMergeAudit builds the ITEM_UPDATED payload for a quantity merge.
-func spellMergeAudit(target domain.AdminInventoryItem, sum uint32, in domain.CreateItemInput,
-	movement domain.InventoryMovement, at time.Time) (domain.AuditEntry, error) {
+// mergeQuantityAudit builds the ITEM_UPDATED payload for a spell or tradeskill
+// quantity merge. The event vocabulary stays unchanged.
+func mergeQuantityAudit(target domain.AdminInventoryItem, sum uint32, in domain.CreateItemInput,
+	movement domain.InventoryMovement, itemType domain.ItemType, at time.Time) (domain.AuditEntry, error) {
 	oldValues, err := json.Marshal(map[string]any{"quantity": target.Quantity})
 	if err != nil {
 		return domain.AuditEntry{}, err
 	}
-	payload := map[string]any{"quantity": sum, "added": in.Quantity}
+	payload := map[string]any{"quantity": sum, "added": in.Quantity, "itemType": string(itemType)}
 	for key, value := range movementFields(&movement) {
 		payload[key] = value
 	}
@@ -780,11 +823,15 @@ func spellMergeAudit(target domain.AdminInventoryItem, sum uint32, in domain.Cre
 	if err != nil {
 		return domain.AuditEntry{}, err
 	}
+	notes := "spell quantity merged"
+	if itemType == domain.ItemTypeTradeskill {
+		notes = "tradeskill quantity merged"
+	}
 	return domain.AuditEntry{
 		EventDate: at, UserID: in.Actor.UserID, UserName: in.Actor.UserName,
 		EventType: "ITEM_UPDATED", TableName: "GuildBankItems",
 		RecordID: fmt.Sprintf("%d", target.ID), OldValues: oldValues,
-		NewValues: newValues, Notes: "spell quantity merged",
+		NewValues: newValues, Notes: notes,
 		CorrelationID: in.CorrelationID, SourceIP: in.SourceIP,
 	}, nil
 }

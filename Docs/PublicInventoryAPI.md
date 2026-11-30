@@ -1,6 +1,6 @@
 # Public Inventory API v1
 
-**Status:** Implemented in Phase 4 (2026-11-22 UTC); availability boundary amended by Phase 5 `PD5-40` (2026-11-22)
+**Status:** Implemented in Phase 4 (2026-11-22 UTC); availability boundary amended by Phase 5 `PD5-40` (2026-11-22); slot and Tradeskill fields added by the inventory-classification release (2026-11-29)
 **Base:** `/api/v1`
 **Authentication:** None for the four public routes. An invalid cookie is ignored; an authenticated administrator receives the same item projection.
 
@@ -23,7 +23,8 @@ public write route.
 | `q` | empty | Trimmed; at most 128 Unicode code points; case-insensitive substring of `Name`; `%`, `_`, `!` are literal. |
 | `class` | empty | One of `WAR, CLR, PAL, RNG, SHD, DRU, MNK, BRD, ROG, SHM, NEC, WIZ, MAG, ENC, BST, BER` or `ALL`. Case-insensitive; empty/`ALL` means no predicate. |
 | `race` | empty | One canonical race label or `ALL`. Case-insensitive; space-containing labels such as `Wood Elf` are accepted. |
-| `itemType` | empty | `Item`, `Spell` or `all`; case-insensitive. |
+| `itemType` | empty | `Item`, `Spell`, `Tradeskill` or `all`; case-insensitive. |
+| `slot` | empty | One canonical slot value (`charm`, `ear`, `head`, `face`, `neck`, `shoulders`, `arms`, `back`, `wrist`, `range`, `hands`, `primary`, `secondary`, `finger`, `chest`, `legs`, `feet`, `waist`, `power_source`, `ammo`) or `all`; case-insensitive. `power source` is accepted and canonicalized. Left/right raw names are rejected. |
 | `availability` | empty | `upcoming` (Mains), `open` (Persona), `bazaar` or `all`; case-insensitive. Selects only records currently in that state. |
 | `sort` | `name` | `name`, `name_desc`, `date_added`, `date_added_desc`, `date_open`, `date_open_desc`, `date_bazaar`, `date_bazaar_desc`. |
 | `page` | `1` | Integer `1..10000`. |
@@ -31,7 +32,9 @@ public write route.
 
 All predicates are combined with AND. A specific class/race matches stored
 `ALL` or a comma-boundary membership token; blank restrictions never match a
-specific class/race. `DeletedFg=0` is unconditional.
+specific class/race. `DeletedFg=0` is unconditional. A specific slot tests the
+normalized `(SlotsMask & ?) <> 0`; `NULL` and zero masks never match. `ear`,
+`wrist` and `finger` test the union of their left/right source bits.
 
 ## Collection response
 
@@ -48,6 +51,8 @@ specific class/race. `DeletedFg=0` is unconditional.
         "classString": "CLR,PAL,RNG,SHD,DRU,BRD,ROG,SHM,BST,BER",
         "raceString": "ALL",
         "metadataMissing": false,
+        "slots": ["Chest", "Arms", "Wrist"],
+        "slotsKnown": true,
         "dateAdded": "2026-11-22",
         "dateOpen": "2026-12-06",
         "dateBazaar": "2026-12-22",
@@ -85,6 +90,8 @@ rows, the snapshot is known empty, so the exact count is not repeated.
       "classString": "CLR,PAL,RNG,SHD,DRU,BRD,ROG,SHM,BST,BER",
       "raceString": "ALL",
       "metadataMissing": false,
+      "slots": ["Chest", "Arms", "Wrist"],
+      "slotsKnown": true,
       "dateAdded": "2026-11-22",
       "dateOpen": "2026-12-06",
       "dateBazaar": "2026-12-22",
@@ -96,6 +103,16 @@ rows, the snapshot is known empty, so the exact count is not repeated.
 ```
 
 Absent, non-positive, malformed or soft-deleted IDs return `404 not_found`.
+
+## Slots
+
+`slots` is the canonical ordered label array and `slotsKnown` distinguishes a
+known empty result from unavailable metadata. `[]` with `true` means the item
+has no wearable slots; `[]` with `false` means the mask was never captured
+(legacy row or missing metadata). Numeric masks are never exposed. Ear, wrist
+and ring pairs collapse to one label each.
+
+Existing fields are unchanged; `slots` and `slotsKnown` are additive.
 
 ## Availability
 

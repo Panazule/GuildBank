@@ -272,6 +272,7 @@ Values:
 
 Item
 Spell
+Tradeskill
 EQUID
 References:
 
@@ -308,6 +309,15 @@ ALL
 
 Stored permanently.
 
+SlotsMask
+Nullable source equipment-slot bitmask.
+
+NULL means slot data was not captured (legacy row).
+0 means the source row was read and the item has no wearable slots.
+Other values are decoded to the canonical slot labels; the numeric mask is never displayed.
+
+Stored permanently.
+
 DateAdded
 Date entered guild inventory.
 
@@ -339,6 +349,12 @@ Always 1
 Spells:
 
 May exceed 1
+
+Tradeskills:
+
+May exceed 1
+
+One active record per EQUID; later imports add to the lowest active Tradeskill row.
 
 SourceLocation
 Original source location.
@@ -377,6 +393,15 @@ Inventory Classification Rules
 Classification shall be automatic.
 
 No administrator input required.
+
+Precedence:
+
+1. Source items.tradeskills = 1 → Tradeskill
+2. Otherwise, a name beginning with Spell:, Song: or Ancient: → Spell
+3. Otherwise → Item
+
+The source tradeskill flag wins over the name-prefix rule. Read paths, filters
+and reports use the stored ItemType and never reclassify by name.
 
 Spell Records
 Names beginning with:
@@ -1029,6 +1054,24 @@ DateAdded, DateOpen and DateBazaar shall remain unchanged when spell quantities 
 If no matching spell exists:
 
 Create a new GuildBankItems record.
+
+D-06 extension: Tradeskill consolidation
+A Tradeskill uses the D-06 merge semantics with a key of (ItemType, EQUID).
+The target is the lowest active Tradeskill GuildBankItemID; later imports add
+quantity. Only Quantity, ModAt, ModBy and ModByUserID change. Location,
+lifecycle dates, stackability and existing Item rows never affect target
+selection. Duplicate active Tradeskill rows are warned about and never
+automatically merged or deleted. Historical data is not backfilled; the
+production inventory reset is the launch boundary.
+
+D-06 extension: Slot snapshots
+items.slots is read with the same metadata lookup as classes/races and stored
+as nullable SlotsMask. The canonical filter/display values are charm, ear,
+head, face, neck, shoulders, arms, back, wrist, range, hands, primary,
+secondary, finger, chest, legs, feet, waist, power_source and ammo. Ear, wrist
+and finger each test the union of their left/right source bits. A known zero
+mask displays as no slots; NULL displays as Unknown. The class/race ALL
+semantics and decodeMask helper do not apply to slots.
 D-07 Item Import Rules (amended 2026-11-22, QTY-01/QTY-02)
 Items are never merged.
 

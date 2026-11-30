@@ -383,7 +383,7 @@ func (f *fakeAdmin) LockInventory(ctx context.Context, id int64) (domain.AdminIn
 	return item, nil
 }
 
-func (f *fakeAdmin) FindActiveSpells(ctx context.Context, equid uint64) ([]domain.AdminInventoryItem, error) {
+func (f *fakeAdmin) FindActiveMergeTargets(ctx context.Context, itemType domain.ItemType, equid uint64) ([]domain.AdminInventoryItem, error) {
 	matches := make([]domain.AdminInventoryItem, 0, 1)
 	ids := make([]int64, 0, len(f.items))
 	for id := range f.items {
@@ -392,7 +392,7 @@ func (f *fakeAdmin) FindActiveSpells(ctx context.Context, equid uint64) ([]domai
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
 		item := f.items[id]
-		if item.DeletedFg || item.ItemType != domain.ItemTypeSpell || item.EQUID != equid {
+		if item.DeletedFg || item.ItemType != itemType || item.EQUID != equid {
 			continue
 		}
 		matches = append(matches, item)
@@ -417,8 +417,11 @@ func (f *fakeAdmin) InsertInventory(ctx context.Context, rows []domain.GuildBank
 	return ids, nil
 }
 
-func (f *fakeAdmin) AddSpellQuantity(ctx context.Context, id int64, qty uint32, at time.Time, actor domain.Actor) error {
+func (f *fakeAdmin) AddMergeQuantity(ctx context.Context, id int64, itemType domain.ItemType, qty uint32, at time.Time, actor domain.Actor) error {
 	item := f.items[id]
+	if item.ItemType != itemType || item.DeletedFg {
+		return domain.ErrConflict
+	}
 	item.Quantity += qty
 	item.ModAt = at
 	item.ModBy = actor.UserName

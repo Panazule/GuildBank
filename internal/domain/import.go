@@ -139,13 +139,16 @@ type ImportRowPage struct {
 // ImportTotals aggregates the persisted selection. ItemUnits and SpellQuantity
 // are sums, so they may exceed a single row's quantity.
 type ImportTotals struct {
-	SelectedRows   int
-	ItemRows       int
-	ItemUnits      uint64
-	SpellRows      int
-	SpellQuantity  uint64
-	DistinctSpells int
-	WarningRows    int
+	SelectedRows        int
+	ItemRows            int
+	ItemUnits           uint64
+	SpellRows           int
+	SpellQuantity       uint64
+	DistinctSpells      int
+	TradeskillRows      int
+	TradeskillQuantity  uint64
+	DistinctTradeskills int
+	WarningRows         int
 }
 
 // ImportSummary is the unit-aware summary payload. It is composed from
@@ -164,13 +167,21 @@ type ImportSummary struct {
 	DistinctSpells           int
 	NewSpells                int
 	MergedSpells             int
+	TradeskillRows           int
+	TradeskillQuantity       uint64
+	DistinctTradeskills      int
+	NewTradeskills           int
+	MergedTradeskills        int
 	InventoryRecordsToCreate uint64
 	WarningRows              int
 	TotalRecordsToImport     uint64
 }
 
-// SpellPreview is one selected spell EQUID and its current inventory target.
-type SpellPreview struct {
+// MergePreview is one selected mergeable EQUID and its current inventory
+// target. ItemType is part of the key so Spell and Tradeskill can never be
+// combined even when they share a numeric identifier.
+type MergePreview struct {
+	ItemType       ItemType
 	EQUID          uint64
 	StagedRows     int
 	StagedQuantity uint64
@@ -178,6 +189,10 @@ type SpellPreview struct {
 	ActiveQuantity uint64
 	MergeTargetID  *int64 // lowest active GuildBankItemID; nil when no active row exists
 }
+
+// SpellPreview is retained as an alias for callers that predate the generalized
+// merge preview. New code uses MergePreview.
+type SpellPreview = MergePreview
 
 // UploadResult is returned by the upload service.
 type UploadResult struct {
@@ -213,18 +228,29 @@ type DuplicateSpellTarget struct {
 	MergedInto int64  `json:"mergedInto"`
 }
 
+// DuplicateTradeskillTarget has the same additive JSON shape as the spell
+// duplicate contract while keeping the two response fields distinct.
+type DuplicateTradeskillTarget struct {
+	EQUID      uint64 `json:"equid"`
+	MergedInto int64  `json:"mergedInto"`
+}
+
 // CommitResult is the commit response body.
 type CommitResult struct {
-	BatchID               int64
-	Status                ImportStatus
-	ItemRecordsCreated    int
-	SpellRecordsCreated   int
-	SpellRecordsMerged    int
-	SpellQuantityAdded    uint64
-	TotalRecordsAffected  int
-	DuplicateSpellTargets []DuplicateSpellTarget
-	Warnings              []ImportWarning
-	DurationMS            int64
+	BatchID                    int64
+	Status                     ImportStatus
+	ItemRecordsCreated         int
+	SpellRecordsCreated        int
+	SpellRecordsMerged         int
+	SpellQuantityAdded         uint64
+	TradeskillRecordsCreated   int
+	TradeskillRecordsMerged    int
+	TradeskillQuantityAdded    uint64
+	TotalRecordsAffected       int
+	DuplicateSpellTargets      []DuplicateSpellTarget
+	DuplicateTradeskillTargets []DuplicateTradeskillTarget
+	Warnings                   []ImportWarning
+	DurationMS                 int64
 }
 
 // GuildBankItem is the import-owned projection of one GuildBankItems row.
@@ -239,6 +265,8 @@ type GuildBankItem struct {
 	Name              string
 	ClassString       string
 	RaceString        string
+	SlotsMask         uint64
+	SlotsKnown        bool
 	DateAdded         time.Time
 	DateOpen          time.Time
 	DateBazaar        time.Time

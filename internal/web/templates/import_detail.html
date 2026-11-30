@@ -84,7 +84,7 @@
           <div class="pager" id="row-pager" aria-live="polite"></div>
           {{if not .Batch.ReadOnly}}
           <div class="commit-bar">
-            <p class="help">Committing creates one inventory record per selected item line with that line's quantity, and merges spells by EQUID. A batch can be committed once.</p>
+            <p class="help">Committing creates one inventory record per selected item line, merges spells and tradeskills by EQUID, and lets tradeskills consolidate regardless of physical stackability. A batch can be committed once.</p>
             <button type="button" class="primary" id="commit-button">Commit selected</button>
           </div>
           {{end}}

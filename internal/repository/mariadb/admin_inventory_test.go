@@ -10,6 +10,19 @@ import (
 // TestAdminInventoryWhereStatuses locks the mutually exclusive lifecycle
 // predicates. Active, Issued and Removed must never overlap, and All must carry
 // no status predicate.
+func TestAdminSlotFilterUsesNormalizedMaskOnLotAndIssued(t *testing.T) {
+	where, args := adminInventoryWhere(domain.AdminInventoryFilter{
+		Status: domain.AdminStatusActive, Slot: domain.ItemSlotFinger,
+	})
+	if !strings.Contains(where, "(SlotsMask & ?) <> 0") || len(args) != 1 || args[0] != uint64(98304) {
+		t.Fatalf("lot where = %q args = %#v", where, args)
+	}
+	where, args = adminIssuedWhere(domain.AdminInventoryFilter{Slot: domain.ItemSlotWrist})
+	if !strings.Contains(where, "(i.SlotsMask & ?) <> 0") || len(args) != 1 || args[0] != uint64(1536) {
+		t.Fatalf("issued where = %q args = %#v", where, args)
+	}
+}
+
 func TestAdminInventoryWhereStatuses(t *testing.T) {
 	cases := []struct {
 		status domain.AdminInventoryStatus

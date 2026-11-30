@@ -648,6 +648,7 @@ func (s *AdminInventoryService) returnPartialIssued(ctx context.Context, tx Admi
 		ItemType: current.ItemType, EQUID: current.EQUID,
 		MetadataMissingFg: current.MetadataMissingFg, Name: current.Name,
 		ClassString: current.ClassString, RaceString: current.RaceString,
+		SlotsMask: current.SlotsMask, SlotsKnown: current.SlotsKnown,
 		DateAdded: current.DateAdded, DateOpen: current.DateOpen, DateBazaar: current.DateBazaar,
 		Quantity: in.Quantity, SourceLocation: current.SourceLocation,
 		LocationGroup: current.LocationGroup, LocationSort: current.LocationSort,

@@ -7,7 +7,7 @@
   <main class="card inventory-card">
     <p class="eyebrow">Guild inventory</p>
     <h1>Guild inventory</h1>
-    <p class="muted">Search by item name and filter by class, race, item type or availability. Each row is one inventory record.</p>
+    <p class="muted">Search by item name and filter by class, race, item type, slot or availability. Each row is one inventory record.</p>
 
     <form method="get" action="/" class="inventory-filters">
       <div class="filter-grid">
@@ -32,6 +32,12 @@
           Item type
           <select name="itemType">
             {{range .ItemTypeOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+        </label>
+        <label>
+          Slot
+          <select name="slot">
+            {{range .SlotOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
           </select>
         </label>
         <label>
@@ -79,6 +85,7 @@
             <tr>
               <th scope="col">Name</th>
               <th scope="col">Type</th>
+              <th scope="col">Slots</th>
               <th scope="col">Class</th>
               <th scope="col">Race</th>
               <th scope="col">Qty</th>
@@ -94,6 +101,17 @@
                 {{if and $.User $.User.IsAdmin}}<a class="row-edit" href="/admin/inventory/{{.ID}}/edit">Edit</a>{{end}}
               </td>
               <td class="cell-nowrap">{{.ItemType}}</td>
+              <td class="slots-cell">
+                {{if .SlotsKnown}}
+                  {{if .Slots}}
+                    {{range $i, $slot := .Slots}}{{if $i}}, {{end}}<span class="slot-name">{{$slot}}</span>{{end}}
+                  {{else}}
+                    <span class="muted" aria-hidden="true">—</span><span class="sr-only">No slots</span>
+                  {{end}}
+                {{else}}
+                  <span class="muted">Unknown</span>
+                {{end}}
+              </td>
               <td class="cell-nowrap{{if .ClassUnknown}} unknown{{end}}">
                 {{.ClassText}}
                 {{if and .MetadataNote .ClassUnknown}}<span class="unknown-note">{{.MetadataNote}}</span>{{end}}

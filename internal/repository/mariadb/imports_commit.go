@@ -101,7 +101,7 @@ func (c *importCommitTx) SelectedRows() ([]domain.ImportRow, error) {
 	return selected, nil
 }
 
-func (c *importCommitTx) ActiveSpells(equids []uint64) ([]domain.GuildBankItem, error) {
+func (c *importCommitTx) ActiveMergeTargets(equids []uint64) ([]domain.GuildBankItem, error) {
 	active := make([]domain.GuildBankItem, 0)
 	for start := 0; start < len(equids); start += 1000 {
 		end := min(start+1000, len(equids))
@@ -113,11 +113,11 @@ func (c *importCommitTx) ActiveSpells(equids []uint64) ([]domain.GuildBankItem, 
 		}
 		rows, err := c.tx.QueryContext(c.ctx, `SELECT GuildBankItemID,
 			ItemType, EQUID, Quantity, SourceLocation, Name
-			FROM GuildBankItems WHERE DeletedFg=0 AND ItemType='Spell'
+			FROM GuildBankItems WHERE DeletedFg=0 AND ItemType IN ('Spell','Tradeskill')
 			AND EQUID IN (`+strings.Join(placeholders, ",")+`)
 			ORDER BY GuildBankItemID FOR UPDATE`, args...)
 		if err != nil {
-			return nil, mapStoreError("lock active spells", err)
+			return nil, mapStoreError("lock active merge targets", err)
 		}
 		for rows.Next() {
 			var item domain.GuildBankItem
@@ -126,7 +126,7 @@ func (c *importCommitTx) ActiveSpells(equids []uint64) ([]domain.GuildBankItem, 
 			if err := rows.Scan(&item.GuildBankItemID, &itemType, &item.EQUID,
 				&item.Quantity, &location, &item.Name); err != nil {
 				_ = rows.Close()
-				return nil, mapStoreError("scan active spell", err)
+				return nil, mapStoreError("scan active merge target", err)
 			}
 			item.ItemType = domain.ItemType(itemType)
 			item.SourceLocation = location.String
@@ -134,7 +134,7 @@ func (c *importCommitTx) ActiveSpells(equids []uint64) ([]domain.GuildBankItem, 
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
-			return nil, mapStoreError("read active spell locks", err)
+			return nil, mapStoreError("read active merge target locks", err)
 		}
 		_ = rows.Close()
 	}
@@ -149,6 +149,10 @@ func (c *importCommitTx) InsertSpells(rows []domain.GuildBankItem) ([]int64, err
 	return c.insertInventory(rows)
 }
 
+func (c *importCommitTx) InsertTradeskills(rows []domain.GuildBankItem) ([]int64, error) {
+	return c.insertInventory(rows)
+}
+
 func (c *importCommitTx) insertInventory(rows []domain.GuildBankItem) ([]int64, error) {
 	return insertInventoryRows(c.ctx, c.tx, rows)
 }
@@ -158,20 +162,26 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// insertInventoryRows is the single inventory INSERT used by import commit and
-// manual admin creation. Both callers share this 19-column list so the two
-// paths cannot drift; callers keep their own transaction and locking.
+// insertInventoryRows is the single inventory INSERT used by import commit,
+// manual admin creation and partial-return lot creation. Every caller shares
+// this 20-column list so the paths cannot drift; callers keep their own
+// transaction and locking. SlotsMask is written as SQL NULL when the source
+// mask was not captured, preserving the distinction from a known zero.
 func insertInventoryRows(ctx context.Context, tx execer, rows []domain.GuildBankItem) ([]int64, error) {
 	ids := make([]int64, 0, len(rows))
 	for start := 0; start < len(rows); start += importChunkSize {
 		end := min(start+importChunkSize, len(rows))
 		chunk := rows[start:end]
 		placeholders := make([]string, 0, len(chunk))
-		args := make([]any, 0, len(chunk)*19)
+		args := make([]any, 0, len(chunk)*20)
 		for _, row := range chunk {
-			placeholders = append(placeholders, "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+			placeholders = append(placeholders, "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+			var slotsMask any
+			if row.SlotsKnown {
+				slotsMask = row.SlotsMask
+			}
 			args = append(args, string(row.ItemType), row.EQUID, boolInt(row.MetadataMissingFg),
-				row.Name, row.ClassString, row.RaceString, row.DateAdded, row.DateOpen,
+				row.Name, row.ClassString, row.RaceString, slotsMask, row.DateAdded, row.DateOpen,
 				row.DateBazaar, row.Quantity, nullableString(row.SourceLocation),
 				nullableString(row.LocationGroup), nullableString(row.LocationSort),
 				nullableString(row.GivenTo), boolInt(row.DeletedFg), row.ModAt.UTC(),
@@ -179,8 +189,9 @@ func insertInventoryRows(ctx context.Context, tx execer, rows []domain.GuildBank
 		}
 		query := `INSERT INTO GuildBankItems
 			(ItemType, EQUID, MetadataMissingFg, Name, ClassString, RaceString,
-			 DateAdded, DateOpen, DateBazaar, Quantity, SourceLocation, LocationGroup,
-			 LocationSort, GivenTo, DeletedFg, ModAt, ModBy, ModByUserID, NameSort)
+			 SlotsMask, DateAdded, DateOpen, DateBazaar, Quantity, SourceLocation,
+			 LocationGroup, LocationSort, GivenTo, DeletedFg, ModAt, ModBy, ModByUserID,
+			 NameSort)
 			VALUES ` + strings.Join(placeholders, ",")
 		result, err := tx.ExecContext(ctx, query, args...)
 		if err != nil {
@@ -197,17 +208,21 @@ func insertInventoryRows(ctx context.Context, tx execer, rows []domain.GuildBank
 	return ids, nil
 }
 
-func (c *importCommitTx) AddSpellQuantity(id int64, qty uint32, at time.Time, actorName string, actorID int64) error {
+func (c *importCommitTx) AddMergeQuantity(id int64, itemType domain.ItemType, qty uint32,
+	at time.Time, actorName string, actorID int64) error {
+	if !service.IsMergeableItemType(itemType) {
+		return domain.NewValidationError("itemType", "itemType must be Spell or Tradeskill")
+	}
 	result, err := c.tx.ExecContext(c.ctx, `UPDATE GuildBankItems
 		SET Quantity=Quantity+?, ModAt=?, ModBy=?, ModByUserID=?
-		WHERE GuildBankItemID=? AND DeletedFg=0 AND ItemType='Spell'`,
-		qty, at.UTC(), actorName, nullableInt64(actorID), id)
+		WHERE GuildBankItemID=? AND DeletedFg=0 AND ItemType=?`,
+		qty, at.UTC(), actorName, nullableInt64(actorID), id, string(itemType))
 	if err != nil {
-		return mapStoreError("merge spell quantity", err)
+		return mapStoreError("merge quantity", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return fmt.Errorf("%w: spell merge target changed", domain.ErrConflict)
+		return fmt.Errorf("%w: merge target changed", domain.ErrConflict)
 	}
 	return nil
 }

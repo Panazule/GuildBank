@@ -33,6 +33,25 @@ func TestNormalizeAdminInventoryFilter(t *testing.T) {
 	}
 }
 
+func TestNormalizeAdminInventoryFilterTradeskillAndSlot(t *testing.T) {
+	filter, err := NormalizeAdminInventoryFilter(domain.AdminInventoryFilter{
+		ItemType: "tradeskill", Slot: "ear", Status: "", Sort: "", Page: 1, PageSize: 50,
+	})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if filter.ItemType != domain.ItemTypeTradeskill || filter.Slot != domain.ItemSlotEar {
+		t.Fatalf("filter = %+v", filter)
+	}
+	_, err = NormalizeAdminInventoryFilter(domain.AdminInventoryFilter{
+		Slot: "right ring", Page: 1, PageSize: 50,
+	})
+	var validation *domain.ValidationError
+	if !errors.As(err, &validation) || validation.Fields["slot"] == "" {
+		t.Fatalf("err = %v, want slot validation", err)
+	}
+}
+
 // TestNormalizeAdminInventoryFilterAcceptsIssued locks the mutually exclusive
 // lifecycle contract: active, issued, removed and all are the only statuses.
 func TestNormalizeAdminInventoryFilterAcceptsIssued(t *testing.T) {

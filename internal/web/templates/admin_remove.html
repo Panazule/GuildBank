@@ -17,6 +17,7 @@
       <div><dt>EQUID</dt><dd class="mono">{{.Item.EQUID}}</dd></div>
       <div><dt>Name</dt><dd>{{.Item.Name}}</dd></div>
       <div><dt>Type</dt><dd>{{.Item.ItemType}}</dd></div>
+      <div><dt>Slots</dt><dd class="slots-cell">{{if .Item.SlotsKnown}}{{if .Item.Slots}}{{range $i, $slot := .Item.Slots}}{{if $i}}, {{end}}<span class="slot-name">{{$slot}}</span>{{end}}{{else}}<span class="muted" aria-hidden="true">—</span><span class="sr-only">No slots</span>{{end}}{{else}}<span class="muted">Unknown</span>{{end}}</dd></div>
       <div><dt>Quantity</dt><dd>{{.Item.Quantity}}</dd></div>
       <div><dt>Source location</dt><dd>{{if .Item.SourceLocation}}{{.Item.SourceLocation}}{{else}}<span class="muted" aria-label="No source location">—</span>{{end}}</dd></div>
       <div><dt>Recipient</dt><dd>{{if .Item.GivenTo}}{{.Item.GivenTo}}{{else}}<span class="muted" aria-label="No recipient">—</span>{{end}}</dd></div>

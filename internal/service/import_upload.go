@@ -60,30 +60,8 @@ func (s *ImportService) Upload(ctx context.Context, actor domain.Actor, fileName
 			&domain.ImportFailure{BatchID: batchID, Err: parseErr}
 	}
 
-	type classification struct {
-		kind domain.ItemType
-		line int
-	}
-	byEQUID := make(map[uint64]classification, len(parsed.Rows))
-	for _, row := range parsed.Rows {
-		kind := ClassifyItem(row.Name)
-		if previous, ok := byEQUID[row.EQUID]; ok && previous.kind != kind {
-			conflict := &ParseError{
-				Code: "classification_conflict", Line: row.SourceLine,
-				Message: fmt.Sprintf("EQUID %d is classified as both %s (line %d) and %s (line %d)",
-					row.EQUID, previous.kind, previous.line, kind, row.SourceLine),
-			}
-			reason := conflict.Error()
-			sourceRows := parsed.SourceLines
-			_ = s.store.FailBatch(ctx, batchID, &reason, &sourceRows, &sha)
-			return domain.UploadResult{Batch: domain.ImportBatch{ImportBatchID: batchID, Status: domain.ImportStatusFailed}},
-				&domain.ImportFailure{BatchID: batchID, Err: conflict}
-		}
-		byEQUID[row.EQUID] = classification{kind: kind, line: row.SourceLine}
-	}
-
-	references := make([]domain.ItemReference, 0, len(byEQUID))
-	seenEQUID := make(map[uint64]bool, len(byEQUID))
+	references := make([]domain.ItemReference, 0, len(parsed.Rows))
+	seenEQUID := make(map[uint64]bool, len(parsed.Rows))
 	for _, row := range parsed.Rows {
 		if seenEQUID[row.EQUID] {
 			continue
@@ -102,6 +80,32 @@ func (s *ImportService) Upload(ctx context.Context, actor domain.Actor, fileName
 	metadataByEQUID := make(map[uint64]ItemMetadata, len(metadata))
 	for _, item := range metadata {
 		metadataByEQUID[item.EQUID] = item
+	}
+
+	// Classification needs the source tradeskill flag, so metadata is resolved
+	// before the per-EQUID type map is built. Resolving first is neutral in
+	// cost: the upload already performed this one batch read.
+	type classification struct {
+		kind domain.ItemType
+		line int
+	}
+	byEQUID := make(map[uint64]classification, len(parsed.Rows))
+	for _, row := range parsed.Rows {
+		item := metadataByEQUID[row.EQUID]
+		kind := ClassifyItem(row.Name, item.Tradeskill)
+		if previous, ok := byEQUID[row.EQUID]; ok && previous.kind != kind {
+			conflict := &ParseError{
+				Code: "classification_conflict", Line: row.SourceLine,
+				Message: fmt.Sprintf("EQUID %d is classified as both %s (line %d) and %s (line %d)",
+					row.EQUID, previous.kind, previous.line, kind, row.SourceLine),
+			}
+			reason := conflict.Error()
+			sourceRows := parsed.SourceLines
+			_ = s.store.FailBatch(ctx, batchID, &reason, &sourceRows, &sha)
+			return domain.UploadResult{Batch: domain.ImportBatch{ImportBatchID: batchID, Status: domain.ImportStatusFailed}},
+				&domain.ImportFailure{BatchID: batchID, Err: conflict}
+		}
+		byEQUID[row.EQUID] = classification{kind: kind, line: row.SourceLine}
 	}
 
 	rows := make([]domain.ImportRow, 0, len(parsed.Rows))

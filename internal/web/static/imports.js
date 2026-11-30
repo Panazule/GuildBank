@@ -173,6 +173,8 @@
       ["Item rows", summary.itemRows + " rows / " + summary.itemUnits + " units"],
       ["Spell rows", summary.spellRows + " rows / qty " + summary.spellQuantity],
       ["Spells", summary.newSpells + " new / " + summary.mergedSpells + " merged"],
+      ["Tradeskill rows", summary.tradeskillRows + " rows / qty " + summary.tradeskillQuantity],
+      ["Tradeskills", summary.newTradeskills + " new / " + summary.mergedTradeskills + " merged"],
       ["Records to create", summary.inventoryRecordsToCreate],
       ["Records to import", summary.totalRecordsToImport],
       ["Rows with warnings", summary.warningRows]

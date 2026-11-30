@@ -40,6 +40,8 @@ type publicInventoryItemResponse struct {
 	ClassString     string                   `json:"classString"`
 	RaceString      string                   `json:"raceString"`
 	MetadataMissing bool                     `json:"metadataMissing"`
+	Slots           []string                 `json:"slots"`
+	SlotsKnown      bool                     `json:"slotsKnown"`
 	DateAdded       string                   `json:"dateAdded"`
 	DateOpen        string                   `json:"dateOpen"`
 	DateBazaar      string                   `json:"dateBazaar"`
@@ -177,6 +179,9 @@ func inventoryFilterFrom(c *gin.Context) (domain.InventoryFilter, map[string]str
 	if raw := strings.TrimSpace(c.Query("itemType")); raw != "" {
 		filter.ItemType = domain.ItemType(raw)
 	}
+	if raw := strings.TrimSpace(c.Query("slot")); raw != "" {
+		filter.Slot = domain.ItemSlot(raw)
+	}
 	if raw := strings.TrimSpace(c.Query("availability")); raw != "" {
 		filter.Availability = domain.AvailabilityState(raw)
 	}
@@ -259,11 +264,13 @@ func inventoryValidationMessage(fields map[string]string) string {
 }
 
 func publicInventoryItemResponseOf(item domain.PublicInventoryItem) publicInventoryItemResponse {
+	slots := service.SlotViewOf(item.SlotsMask, item.SlotsKnown)
 	return publicInventoryItemResponse{
 		ID: item.ID, EQUID: item.EQUID, Name: item.Name, ItemType: item.ItemType,
 		Quantity: item.Quantity, ClassString: item.ClassString, RaceString: item.RaceString,
 		MetadataMissing: item.MetadataMissing,
-		DateAdded:       item.DateAdded.Format("2006-01-02"), DateOpen: item.DateOpen.Format("2006-01-02"),
+		Slots:           slots.Labels, SlotsKnown: slots.Known,
+		DateAdded: item.DateAdded.Format("2006-01-02"), DateOpen: item.DateOpen.Format("2006-01-02"),
 		DateBazaar: item.DateBazaar.Format("2006-01-02"), Availability: item.Availability,
 		EQResourceURL: item.EQResourceURL,
 	}
@@ -274,6 +281,7 @@ type inventoryFilterView struct {
 	Class    string
 	Race     string
 	ItemType string
+	Slot     string
 	// Availability is the selected availability state; the empty value means
 	// all availability.
 	Availability string
@@ -306,6 +314,12 @@ type inventoryItemView struct {
 	Quantity  uint32
 	ClassText string
 	RaceText  string
+	// Slots is the canonical ordered label list. SlotsKnown distinguishes a
+	// known empty mask from legacy/missing metadata. SlotsText uses "Unknown",
+	// "—" or the comma-separated labels for detail and confirmation pages.
+	Slots      []string
+	SlotsKnown bool
+	SlotsText  string
 	// RaceTitle carries the full race names for the grid's abbreviation
 	// tooltip. It is empty on the detail page, which shows full names.
 	RaceTitle         string
@@ -327,6 +341,18 @@ type inventoryItemView struct {
 	EQResourceURL     *string
 }
 
+// slotTextOf is the shared text form for detail and confirmation pages. It
+// preserves the unknown/known-zero distinction and never exposes the mask.
+func slotTextOf(view service.SlotView) string {
+	if !view.Known {
+		return "Unknown"
+	}
+	if len(view.Labels) == 0 {
+		return "—"
+	}
+	return strings.Join(view.Labels, ", ")
+}
+
 func inventoryItemViewOf(item domain.PublicInventoryItem, detail bool) inventoryItemView {
 	classText, classUnknown := inventoryRestrictionText(item.ClassString, detail, "classes")
 	raceText, raceUnknown := inventoryRestrictionText(item.RaceString, detail, "races")
@@ -339,9 +365,12 @@ func inventoryItemViewOf(item domain.PublicInventoryItem, detail bool) inventory
 	if item.MetadataMissing {
 		note = "Metadata unavailable; restrictions may be unknown."
 	}
+	slotView := service.SlotViewOf(item.SlotsMask, item.SlotsKnown)
+	slotText := slotTextOf(slotView)
 	view := inventoryItemView{
 		ID: item.ID, EQUID: item.EQUID, Name: item.Name, ItemType: item.ItemType,
 		Quantity: item.Quantity, ClassText: classText, RaceText: raceText, RaceTitle: raceTitle,
+		Slots: slotView.Labels, SlotsKnown: slotView.Known, SlotsText: slotText,
 		ClassUnknown: classUnknown, RaceUnknown: raceUnknown, MetadataNote: note,
 		DateAddedISO: item.DateAdded.Format("2006-01-02"), DateAddedText: item.DateAdded.Format("Jan 2, 2006"),
 		DateOpenISO: item.DateOpen.Format("2006-01-02"), DateOpenText: item.DateOpen.Format("Jan 2, 2006"),
@@ -443,14 +472,14 @@ func inventoryListPageDataOf(result domain.PublicInventoryPage, user *domain.Use
 	}
 	filter := result.Filter
 	hasFilters := filter.Search != "" || filter.Class != "" || filter.Race != "" || filter.ItemType != "" ||
-		filter.Availability != ""
+		filter.Slot != "" || filter.Availability != ""
 	data := inventoryListPageData{
 		pageData: pageData{Title: "Guild inventory", User: user},
 		Ready:    true, Items: items,
 		Filter: inventoryFilterView{
 			Search: filter.Search, Class: filter.Class, Race: filter.Race,
-			ItemType: string(filter.ItemType), Availability: string(filter.Availability),
-			Sort: string(result.Sort),
+			ItemType: string(filter.ItemType), Slot: string(filter.Slot),
+			Availability: string(filter.Availability), Sort: string(result.Sort),
 		},
 		Total: result.Total, Page: result.Page, PageSize: result.PageSize,
 		TotalPages: result.TotalPages, HasFilters: hasFilters,
@@ -464,7 +493,9 @@ func inventoryListPageDataOf(result domain.PublicInventoryPage, user *domain.Use
 		{Value: "", Label: "All types", Selected: data.Filter.ItemType == ""},
 		{Value: string(domain.ItemTypeItem), Label: "Items", Selected: data.Filter.ItemType == string(domain.ItemTypeItem)},
 		{Value: string(domain.ItemTypeSpell), Label: "Spells", Selected: data.Filter.ItemType == string(domain.ItemTypeSpell)},
+		{Value: string(domain.ItemTypeTradeskill), Label: "Tradeskills", Selected: data.Filter.ItemType == string(domain.ItemTypeTradeskill)},
 	}
+	data.SlotOptions = slotOptions(data.Filter.Slot)
 	data.AvailabilityOptions = availabilityFilterOptions(data.Filter.Availability)
 	sortLabels := map[domain.InventorySort]string{
 		domain.InventorySortName: "Name (ascending)", domain.InventorySortNameDesc: "Name (descending)",
@@ -526,6 +557,20 @@ func inventoryOptions(defaultLabel string, values []string, selected string) []i
 	}
 	return options
 }
+
+// slotOptions is the canonical All slots + 20-value picker. The order comes
+// from domain.ItemSlotDefinitions so the picker, decoder and filter cannot
+// drift.
+func slotOptions(selected string) []inventorySelectOption {
+	options := []inventorySelectOption{{Value: "", Label: "All slots", Selected: selected == ""}}
+	for _, definition := range domain.ItemSlotDefinitions {
+		value := string(definition.Slot)
+		options = append(options, inventorySelectOption{
+			Value: value, Label: definition.Label, Selected: value == selected,
+		})
+	}
+	return options
+}
 func inventoryPageLinksOf(filter domain.InventoryFilter, page, totalPages int) []inventoryPageLink {
 	if totalPages < 1 {
 		return nil
@@ -571,6 +616,9 @@ func inventoryListURL(filter domain.InventoryFilter, page int) string {
 	}
 	if filter.ItemType != "" {
 		values.Set("itemType", string(filter.ItemType))
+	}
+	if filter.Slot != "" {
+		values.Set("slot", string(filter.Slot))
 	}
 	if filter.Availability != "" {
 		values.Set("availability", string(filter.Availability))

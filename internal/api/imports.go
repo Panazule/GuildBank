@@ -73,6 +73,11 @@ type summaryResponse struct {
 	DistinctSpells           int                 `json:"distinctSpells"`
 	NewSpells                int                 `json:"newSpells"`
 	MergedSpells             int                 `json:"mergedSpells"`
+	TradeskillRows           int                 `json:"tradeskillRows"`
+	TradeskillQuantity       uint64              `json:"tradeskillQuantity"`
+	DistinctTradeskills      int                 `json:"distinctTradeskills"`
+	NewTradeskills           int                 `json:"newTradeskills"`
+	MergedTradeskills        int                 `json:"mergedTradeskills"`
 	InventoryRecordsToCreate uint64              `json:"inventoryRecordsToCreate"`
 	WarningRows              int                 `json:"warningRows"`
 	TotalRecordsToImport     uint64              `json:"totalRecordsToImport"`
@@ -455,13 +460,17 @@ func (h *importsHandler) commit(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"batchId": result.BatchID, "status": result.Status,
-		"itemRecordsCreated":    result.ItemRecordsCreated,
-		"spellRecordsCreated":   result.SpellRecordsCreated,
-		"spellRecordsMerged":    result.SpellRecordsMerged,
-		"spellQuantityAdded":    result.SpellQuantityAdded,
-		"totalRecordsAffected":  result.TotalRecordsAffected,
-		"duplicateSpellTargets": result.DuplicateSpellTargets,
-		"warnings":              result.Warnings, "durationMs": result.DurationMS,
+		"itemRecordsCreated":         result.ItemRecordsCreated,
+		"spellRecordsCreated":        result.SpellRecordsCreated,
+		"spellRecordsMerged":         result.SpellRecordsMerged,
+		"spellQuantityAdded":         result.SpellQuantityAdded,
+		"tradeskillRecordsCreated":   result.TradeskillRecordsCreated,
+		"tradeskillRecordsMerged":    result.TradeskillRecordsMerged,
+		"tradeskillQuantityAdded":    result.TradeskillQuantityAdded,
+		"totalRecordsAffected":       result.TotalRecordsAffected,
+		"duplicateSpellTargets":      result.DuplicateSpellTargets,
+		"duplicateTradeskillTargets": result.DuplicateTradeskillTargets,
+		"warnings":                   result.Warnings, "durationMs": result.DurationMS,
 	}})
 }
 
@@ -539,6 +548,9 @@ func summaryResponseOf(summary domain.ImportSummary) summaryResponse {
 		ItemUnits: summary.ItemUnits, SpellRows: summary.SpellRows,
 		SpellQuantity: summary.SpellQuantity, DistinctSpells: summary.DistinctSpells,
 		NewSpells: summary.NewSpells, MergedSpells: summary.MergedSpells,
+		TradeskillRows: summary.TradeskillRows, TradeskillQuantity: summary.TradeskillQuantity,
+		DistinctTradeskills: summary.DistinctTradeskills,
+		NewTradeskills:      summary.NewTradeskills, MergedTradeskills: summary.MergedTradeskills,
 		InventoryRecordsToCreate: summary.InventoryRecordsToCreate,
 		WarningRows:              summary.WarningRows, TotalRecordsToImport: summary.TotalRecordsToImport,
 	}

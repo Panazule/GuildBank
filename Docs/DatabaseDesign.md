@@ -309,6 +309,8 @@ Minimum contract the application depends on:
 | `Name` | `VARCHAR(128)` | yes | Copied into inventory at creation (L280–L283) |
 | `ClassList` | `INT UNSIGNED` | yes | Class bitmask decoded into `ClassString` (L285–L296) |
 | `RaceList` | `INT UNSIGNED` | yes | Race bitmask decoded into `RaceString` (L298–L309) |
+| `slots` | decimal `LONGTEXT` | no | Equipment-slot bitmask snapshotted into `GuildBankItems.SlotsMask` |
+| `tradeskills` | decimal `LONGTEXT` | no | Source-authoritative `Tradeskill` classification flag |
 | `Stats`, `Effects`, `Requirements`, `Restrictions` | `TEXT`/`JSON` | loader-defined | Displayed item detail; not decoded by the app |
 | other collector fields | loader-defined | no | Passthrough data |
 
@@ -337,12 +339,13 @@ CREATE TABLE IF NOT EXISTS Items (
 > **Development dataset note (2026-11-21).** The development copy is now
 > provisioned as `GuildBank.items` — lowercase, because the server reports
 > `lower_case_table_names=0`, and with 144,712 rows. Its physical columns are
-> `id` (`BIGINT` primary key), `name`, `classes` and `races`; the table has 315
-> columns in total and the remaining 311 are nullable `LONGTEXT` collector
-> fields. `ClassList`/`RaceList` and `MetadataMissingFg` do not exist in the
-> source. The repository must map `id`→`EQUID`, `name`→`Name`,
-> `classes`→`ClassList` and `races`→`RaceList` and isolate the physical names
-> (PD-19, approved 2026-11-21).
+> `id` (`BIGINT` primary key), `name`, `classes`, `races`, `slots` and
+> `tradeskills`; the table has 315 columns in total and the remaining 309 are
+> nullable `LONGTEXT` collector fields. `ClassList`/`RaceList` and
+> `MetadataMissingFg` do not exist in the source. The repository maps `id`→`EQUID`,
+> `name`→`Name`, `classes`→`ClassList`, `races`→`RaceList`, `slots`→`Slots` and
+> `tradeskills`→`Tradeskill` and isolates the physical names
+> (PD-19, approved 2026-11-21; classification extension 2026-11-29).
 >
 > `classes` and `races` are decimal strings, not integer columns. All 144,712
 > values are numeric, but 570 class masks and 628 race masks exceed the
@@ -361,17 +364,18 @@ CREATE TABLE IF NOT EXISTS Items (
 
 ### 4.2 `GuildBankItems`
 
-Spec fields (L266–L374): `GuildBankItemID` (PK), `ItemType` (`Item`|`Spell`), `EQUID`, `Name`, `ClassString`, `RaceString`, `DateAdded`, `DateOpen`, `DateBazaar`, `Quantity`, `SourceLocation`, `GivenTo`, `DeletedFg`, `ModAt`, `ModBy`, plus `MetadataMissingFg` (AM-02).
+Spec fields (L266–L374): `GuildBankItemID` (PK), `ItemType` (`Item`|`Spell`|`Tradeskill`), `EQUID`, `Name`, `ClassString`, `RaceString`, `SlotsMask`, `DateAdded`, `DateOpen`, `DateBazaar`, `Quantity`, `SourceLocation`, `GivenTo`, `DeletedFg`, `ModAt`, `ModBy`, plus `MetadataMissingFg` (AM-02).
 
 ```sql
 CREATE TABLE GuildBankItems (
     GuildBankItemID BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    ItemType        ENUM('Item','Spell') NOT NULL,           -- SPEC
+    ItemType        ENUM('Item','Spell','Tradeskill') NOT NULL, -- 0009
     EQUID           INT UNSIGNED NOT NULL,                   -- SPEC; equals Items.ID (D-01)
     MetadataMissingFg TINYINT(1) NOT NULL DEFAULT 0,         -- SPEC-V1.6.1 (AM-02); 1 when EQUID was absent from Items at commit
     Name            VARCHAR(128) NOT NULL,                   -- SPEC
     ClassString     VARCHAR(255) NOT NULL,                   -- SPEC
     RaceString      VARCHAR(255) NOT NULL,                   -- SPEC
+    SlotsMask       INT UNSIGNED NULL,                       -- 0009; NULL = not captured, 0 = known no slots
     DateAdded       DATE NOT NULL,                           -- SPEC
     DateOpen        DATE NOT NULL,                           -- SPEC
     DateBazaar      DATE NOT NULL,                           -- SPEC
@@ -416,6 +420,7 @@ CREATE TABLE GuildBankItems (
 - No `ON DELETE` path exists: the runtime user has no `DELETE` grant (principle 2). Soft delete is the only removal.
 - `NameSort` is a zero-padded, case-folded natural sort key maintained by the service (IC-11). It is nullable only so the migration can backfill; production writes always set it. Public reads use the `NameSort` index; the nulls-last expression is applied only when a filtered snapshot actually contains null keys.
 - `0002_public_inventory_indexes` is index-only: it adds `ix_gbi_public_type_name_sort`, `ix_gbi_public_added`, `ix_gbi_public_open` and `ix_gbi_public_bazaar` and retains all prior indexes. `EXPLAIN` and 250k/1M performance evidence are in `Phase4Validation.md`. Class/race membership (`FIND_IN_SET`) and leading-wildcard name search remain scan predicates.
+- `0009_inventory_classification` expands both `GuildBankItems.ItemType` and `ImportList.ItemType` to include `Tradeskill` and adds nullable `GuildBankItems.SlotsMask`. It is schema-only: no historical row is classified, merged, deleted or slot-backfilled. Legacy rows therefore keep `SlotsMask = NULL` (displayed `Unknown`); the production reset is the launch boundary. Slot filtering uses `(SlotsMask & ?) <> 0` with a server-owned normalized mask.
 
 ### 4.3 `ImportBatch`
 
@@ -462,7 +467,7 @@ CREATE TABLE ImportList (
     LocationRaw    VARCHAR(128) NOT NULL,               -- SPEC
     LocationGroup  VARCHAR(64)  NOT NULL,               -- SPEC (normalized)
     SelectedFg     TINYINT(1) NOT NULL DEFAULT 1,       -- SPEC
-    ItemType       ENUM('Item','Spell') NOT NULL,       -- APPROVED (Phase 3 staging contract); required by D-06/D-07
+    ItemType       ENUM('Item','Spell','Tradeskill') NOT NULL, -- 0009; required by D-06/D-07
     WarningText    TEXT NULL,                           -- APPROVED PD3-02 (structured warning JSON)
     SourceLine     INT UNSIGNED NULL,                   -- APPROVED (troubleshooting)
     LocationSort   VARCHAR(80) NULL,                    -- APPROVED PD3-11 (DC-13)
@@ -483,7 +488,7 @@ CREATE TABLE ImportList (
 
 **Notes**
 - Deliberately **no FK on `EQUID`**: staging must accept a row whose metadata is missing or stale, because classification/metadata validation happens at commit (DC-08). Staging is a landing zone, not inventory.
-- `ItemType` is populated at parse time by the same classifier used at commit (DC-18); D-06/D-07 make it load-bearing. PD3-07 approved it as a non-null staging field; legacy nullable data is not part of the implemented schema.
+- `ItemType` is populated at parse time by the source-aware classifier (source `tradeskills` first, then the existing spell-name rule) and is revalidated at commit (DC-18); D-06/D-07 make it load-bearing. Migration `0009` expands the enum to `Tradeskill`.
 - `WarningText` is the approved sink for import warnings (PD3-02). It stores a compact JSON array of structured warnings, is nullable and is never used for control flow.
 - `NameSort` was added by PD3-11 so the import grid and location drill-down follow natural-sort order for names as well as locations; `ix_import_batch_sort` serves those reads.
 - `LocationRaw` is preserved exactly as imported; `LocationGroup` is the normalized selector value (L569–L605, D-05, PD3-01). Both are retained so a normalization-rule fix can be re-run without re-upload (MR-04, IC-14).
@@ -1005,7 +1010,7 @@ The absence of `DELETE` is intentional: it makes soft delete and audit immutabil
 | `Users` | unique case-insensitive `UserName`; `DisabledFg ∈ {0,1}`; `AccessLevel ∈ {'Admin'}` | L174–L187, MR-11 |
 | `Settings` | `SettingKey` unique; types constrained to the declared set; numeric ranges enforced in the service | L190–L214, MR-09 |
 | `Sessions` | FK to `Users`; `TokenHash` unique and non-null; timestamps present; expiry columns non-null | L216–L227, D-09 |
-| `GuildBankItems` | `Quantity ≥ 1`; item quantity = 1 unless `ItemType='Spell'`; `DeletedFg ∈ {0,1}`; `MetadataMissingFg ∈ {0,1}`; `DateOpen ≥ DateAdded`; `DateBazaar ≥ DateAdded`; `EQUID` indexed but FK not enforced, validated by the service (AM-01) | L266–L374, D-01, D-07 |
+| `GuildBankItems` | `Quantity ≥ 1`; ordinary item rows store the staged line quantity and are never merged; spells/tradeskills merge by `(ItemType, EQUID)`; `DeletedFg ∈ {0,1}`; `MetadataMissingFg ∈ {0,1}`; `DateOpen ≥ DateAdded`; `DateBazaar ≥ DateAdded`; `EQUID` indexed but FK not enforced, validated by the service (AM-01); `SlotsMask` nullable | L266–L374, D-01, D-06, D-07, migration 0009 |
 | `ImportBatch` | `Status` restricted to four values; terminal states not re-entered | L543–L548, DC-16 |
 | `ImportList` | `Quantity ≥ 1`; `SelectedFg ∈ {0,1}`; `LocationGroup` non-empty; FK to batch | L558–L567 |
 | `Audit` | Insert-only; `EventDate`, `UserName`, `EventType` non-null; JSON validity for `OldValues`/`NewValues` | L1083–L1116, D-10 |

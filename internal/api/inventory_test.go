@@ -76,6 +76,7 @@ func publicInventoryRecord() domain.InventoryRecord {
 	return domain.InventoryRecord{
 		GuildBankItemID: 7, EQUID: 28813, Name: "Blade of Carnage", ItemType: domain.ItemTypeItem,
 		Quantity: 1, ClassString: "WAR,PAL", RaceString: "ALL",
+		SlotsMask: 24576, SlotsKnown: true,
 		DateAdded:  time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC),
 		DateOpen:   time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
 		DateBazaar: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC),
@@ -162,6 +163,44 @@ func assertForbiddenFieldsAbsent(t *testing.T, body []byte) {
 		}
 	}
 }
+func TestPublicInventorySlotAndTradeskillFilters(t *testing.T) {
+	store := &fakePublicInventoryStore{ready: true, page: domain.InventoryRecordPage{Records: []domain.InventoryRecord{publicInventoryRecord()}, Total: 1}}
+	h := newPublicInventoryHarness(t, store, "")
+	resp, body := h.request(http.MethodGet, "/api/v1/items?slot=ear&itemType=Tradeskill", "", nil, "application/json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	if store.lastFilter.Slot != domain.ItemSlotEar || store.lastFilter.ItemType != domain.ItemTypeTradeskill {
+		t.Fatalf("filter = %+v", store.lastFilter)
+	}
+	resp, body = h.request(http.MethodGet, "/api/v1/items?slot=left%20ear", "", nil, "application/json")
+	if resp.StatusCode != http.StatusUnprocessableEntity || !bytes.Contains(body, []byte(`"slot"`)) {
+		t.Fatalf("invalid slot status = %d body = %s", resp.StatusCode, body)
+	}
+}
+
+func TestPublicInventoryPageRendersSlotsAndPreservesSlotFilter(t *testing.T) {
+	store := &fakePublicInventoryStore{ready: true, page: domain.InventoryRecordPage{
+		Records: []domain.InventoryRecord{publicInventoryRecord()}, Total: 51,
+	}}
+	h := newPublicInventoryHarness(t, store, "")
+	resp, body := h.request(http.MethodGet, "/?slot=ear", "", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{"<th scope=\"col\">Slots</th>", "Primary", "Secondary", "name=\"slot\""} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Fatalf("page is missing %q", want)
+		}
+	}
+	if !bytes.Contains(body, []byte("slot=ear")) {
+		t.Fatalf("pager did not preserve the slot filter:\n%s", body)
+	}
+	if bytes.Contains(body, []byte(">24576<")) {
+		t.Fatal("numeric slot mask was rendered")
+	}
+}
+
 func TestPublicInventoryAPIContract(t *testing.T) {
 	store := &fakePublicInventoryStore{ready: true, page: domain.InventoryRecordPage{Records: []domain.InventoryRecord{publicInventoryRecord()}, Total: 1}}
 	h := newPublicInventoryHarness(t, store, "https://items.eqresource.com/items.php?id=")
@@ -194,6 +233,7 @@ func TestPublicInventoryAPIContract(t *testing.T) {
 	allowed := map[string]bool{
 		"id": true, "equid": true, "name": true, "itemType": true, "quantity": true,
 		"classString": true, "raceString": true, "metadataMissing": true,
+		"slots": true, "slotsKnown": true,
 		"dateAdded": true, "dateOpen": true, "dateBazaar": true,
 		"availability": true, "eqResourceUrl": true,
 	}
@@ -204,6 +244,10 @@ func TestPublicInventoryAPIContract(t *testing.T) {
 		if !allowed[key] {
 			t.Fatalf("unexpected public key %q", key)
 		}
+	}
+	slots, ok := item["slots"].([]any)
+	if !ok || len(slots) != 2 || slots[0] != "Primary" || slots[1] != "Secondary" || item["slotsKnown"] != true {
+		t.Fatalf("slots = %#v known=%#v", item["slots"], item["slotsKnown"])
 	}
 	if item["availability"] != "upcoming" || item["dateOpen"] != "2026-12-05" {
 		t.Fatalf("item = %#v", item)

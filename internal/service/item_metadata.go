@@ -22,6 +22,9 @@ type ItemMetadata struct {
 	Name            string
 	ClassString     string
 	RaceString      string
+	SlotsMask       uint64
+	SlotsKnown      bool
+	Tradeskill      bool
 	MetadataMissing bool
 	Warnings        []ItemWarning
 }
@@ -111,6 +114,9 @@ func (s *ItemMetadataService) generate(item domain.Item) ItemMetadata {
 		Name:        item.Name,
 		ClassString: classes.Value,
 		RaceString:  races.Value,
+		SlotsMask:   item.Slots,
+		SlotsKnown:  true,
+		Tradeskill:  item.Tradeskill,
 		Warnings:    warnings,
 	}
 }

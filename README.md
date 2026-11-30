@@ -6,17 +6,20 @@ specification is [`Design.md`](Design.md) v1.6.1; delivery is tracked in
 [`Docs/ImplementationPlan.md`](Docs/ImplementationPlan.md).
 
 **Current scope: Phases 0–5 are implemented, together with partial issuance,
-account administration, Discord linking/sign-in, self-service registration and the
-OpenDKP roster integration.** The process builds, starts, migrates SQLite and
+account administration, Discord linking/sign-in, self-service registration, the
+OpenDKP roster integration and the inventory-classification enhancement.** The process builds, starts, migrates SQLite and
 MariaDB, serves the four-step setup wizard, creates a bcrypt-hashed administrator,
 issues server-side sessions, enforces CSRF and role-gated routes, rate-limits login
 and persists typed settings. The MariaDB item repository is read-only and resolves
-EQUIDs into decoded class/race metadata, including the approved missing-metadata
-behavior; the development `GuildBank.items` copy was validated with 144,712 rows.
+EQUIDs into decoded class/race/slot metadata and the source Tradeskill flag,
+including the approved missing-metadata behavior; the development `GuildBank.items`
+copy was validated with 144,712 rows and migration `0009` adds `SlotsMask`.
 The import pipeline provides upload, parsing, normalized staging, selection and
-atomic commit, with import-scoped audit writes. The public inventory supports
-search, class/race/type filters, natural/date sorts, pagination, UTC availability
-states and EQResource links. Administrative inventory adds create/edit/remove/
+atomic commit, with import-scoped audit writes; spells and tradeskills merge by
+`(ItemType, EQUID)`, while ordinary items remain one record per staged line.
+The public inventory supports
+search, class/race/type/slot filters, natural/date sorts, pagination, UTC availability
+states, visible slot labels and EQResource links. Administrative inventory adds create/edit/remove/
 restore, bulk removal, issue/return, movement history and the audit viewer.
 Member accounts can hold globally unique character names, link Discord and sign in
 with it, and optionally receive claim-excluded OpenDKP roster suggestions. Officers

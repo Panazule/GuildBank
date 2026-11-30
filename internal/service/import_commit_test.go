@@ -23,7 +23,7 @@ func TestBuildCommitPlanCreatesOneRowPerLineAndAggregatesSpells(t *testing.T) {
 		11: {EQUID: 11, Name: "Canonical Shield", ClassString: "CLR", RaceString: "Human"},
 		21: {EQUID: 21, Name: "Song: Canonical Chant"},
 	}
-	active := []domain.GuildBankItem{{GuildBankItemID: 77, EQUID: 20, Quantity: 4, SourceLocation: "Old spell"}}
+	active := []domain.GuildBankItem{{GuildBankItemID: 77, ItemType: domain.ItemTypeSpell, EQUID: 20, Quantity: 4, SourceLocation: "Old spell"}}
 	plan, err := buildCommitPlan(rows, active, metadata, domain.Actor{UserID: 1, UserName: "admin"}, now, 14, 30)
 	if err != nil {
 		t.Fatalf("buildCommitPlan: %v", err)
@@ -120,8 +120,8 @@ func TestBuildCommitPlanUsesLowestSpellRowAndDuplicateTarget(t *testing.T) {
 		{ImportID: 3, ItemType: domain.ItemTypeSpell, EQUID: 5, Name: "Spell: First", Quantity: 1, LocationRaw: "A"},
 	}
 	active := []domain.GuildBankItem{
-		{GuildBankItemID: 40, EQUID: 5, Quantity: 1},
-		{GuildBankItemID: 12, EQUID: 5, Quantity: 2},
+		{GuildBankItemID: 40, ItemType: domain.ItemTypeSpell, EQUID: 5, Quantity: 1},
+		{GuildBankItemID: 12, ItemType: domain.ItemTypeSpell, EQUID: 5, Quantity: 2},
 	}
 	plan, err := buildCommitPlan(rows, active, map[uint64]ItemMetadata{
 		5: {EQUID: 5, Name: "Spell: Canonical", MetadataMissing: false},
@@ -193,6 +193,90 @@ func TestBuildCommitPlanAppliesSpellMetadata(t *testing.T) {
 	}
 }
 
+func TestBuildCommitPlanAggregatesTradeskillByTypeAndEquid(t *testing.T) {
+	rows := []domain.ImportRow{
+		{ImportID: 1, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Name: "Spider Silk", Quantity: 100, LocationRaw: "Bank 1", LocationGroup: "Bank 1"},
+		{ImportID: 2, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Name: "Spider Silk", Quantity: 200, LocationRaw: "Bank 2", LocationGroup: "Bank 2"},
+	}
+	plan, err := buildCommitPlan(rows, nil, map[uint64]ItemMetadata{
+		700: {EQUID: 700, Name: "Spider Silk", SlotsMask: 0, SlotsKnown: true, Tradeskill: true},
+	}, domain.Actor{UserID: 1, UserName: "admin"}, time.Now(), 0, 0)
+	if err != nil {
+		t.Fatalf("buildCommitPlan: %v", err)
+	}
+	if plan.itemCount != 0 || plan.newTradeskillCount != 1 || len(plan.newTradeskills) != 1 {
+		t.Fatalf("counts = items %d, new tradeskills %d/%d", plan.itemCount, plan.newTradeskillCount, len(plan.newTradeskills))
+	}
+	got := plan.newTradeskills[0]
+	if got.Quantity != 300 || got.ItemType != domain.ItemTypeTradeskill || got.SourceLocation != "Bank 1" ||
+		got.LocationGroup != "Bank 1" || !got.SlotsKnown || got.SlotsMask != 0 {
+		t.Fatalf("new tradeskill = %+v", got)
+	}
+	if plan.tradeskillQuantity != 300 || plan.spellQuantity != 0 {
+		t.Fatalf("quantities = tradeskill %d spell %d", plan.tradeskillQuantity, plan.spellQuantity)
+	}
+}
+
+func TestBuildCommitPlanMergesTradeskillIntoLowestActiveTargetOnly(t *testing.T) {
+	rows := []domain.ImportRow{
+		{ImportID: 1, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Name: "Spider Silk", Quantity: 50},
+	}
+	active := []domain.GuildBankItem{
+		{GuildBankItemID: 40, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Quantity: 1},
+		{GuildBankItemID: 12, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Quantity: 300},
+		{GuildBankItemID: 5, ItemType: domain.ItemTypeItem, EQUID: 700, Quantity: 999},
+	}
+	plan, err := buildCommitPlan(rows, active, map[uint64]ItemMetadata{
+		700: {EQUID: 700, Name: "Spider Silk", Tradeskill: true},
+	}, domain.Actor{UserID: 1, UserName: "admin"}, time.Now(), 0, 0)
+	if err != nil {
+		t.Fatalf("buildCommitPlan: %v", err)
+	}
+	if len(plan.merges) != 1 || plan.merges[0].target.GuildBankItemID != 12 ||
+		plan.merges[0].itemType != domain.ItemTypeTradeskill {
+		t.Fatalf("merges = %+v", plan.merges)
+	}
+	if len(plan.tradeskillDuplicates) != 1 || plan.tradeskillDuplicates[0].MergedInto != 12 {
+		t.Fatalf("duplicates = %+v", plan.tradeskillDuplicates)
+	}
+	if len(plan.warnings) != 1 || plan.warnings[0].Code != "duplicate_tradeskill_target" {
+		t.Fatalf("warnings = %+v", plan.warnings)
+	}
+}
+
+func TestBuildCommitPlanDoesNotAdoptHistoricalItemDuplicate(t *testing.T) {
+	rows := []domain.ImportRow{
+		{ImportID: 1, ItemType: domain.ItemTypeTradeskill, EQUID: 700, Name: "Spider Silk", Quantity: 5},
+	}
+	active := []domain.GuildBankItem{
+		{GuildBankItemID: 3, ItemType: domain.ItemTypeItem, EQUID: 700, Quantity: 100},
+	}
+	plan, err := buildCommitPlan(rows, active, map[uint64]ItemMetadata{
+		700: {EQUID: 700, Name: "Spider Silk", Tradeskill: true},
+	}, domain.Actor{UserID: 1, UserName: "admin"}, time.Now(), 0, 0)
+	if err != nil {
+		t.Fatalf("buildCommitPlan: %v", err)
+	}
+	if len(plan.merges) != 0 || plan.newTradeskillCount != 1 {
+		t.Fatalf("plan = %+v, want a new tradeskill and no merge", plan)
+	}
+}
+
+func TestBuildCommitPlanRejectsChangedStagedClassification(t *testing.T) {
+	rows := []domain.ImportRow{
+		{ImportID: 1, ItemType: domain.ItemTypeItem, EQUID: 700, Name: "Spider Silk", Quantity: 5},
+	}
+	_, err := buildCommitPlan(rows, nil, map[uint64]ItemMetadata{
+		700: {EQUID: 700, Name: "Spider Silk", Tradeskill: true},
+	}, domain.Actor{UserID: 1, UserName: "admin"}, time.Now(), 0, 0)
+	if err == nil {
+		t.Fatal("buildCommitPlan accepted a staged Item whose source is now a tradeskill")
+	}
+	validation, ok := err.(*domain.ValidationError)
+	if !ok || validation.Fields["selection"] == "" {
+		t.Fatalf("err = %#v, want selection validation", err)
+	}
+}
 func TestMarshalWarningsCapsAndPrioritizesMetadataMissing(t *testing.T) {
 	warnings := make([]domain.ImportWarning, 0, 100)
 	warnings = append(warnings, domain.ImportWarning{Code: "location_pattern_invalid", Detail: strings.Repeat("x", 200)})

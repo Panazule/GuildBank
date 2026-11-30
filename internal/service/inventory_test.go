@@ -57,6 +57,23 @@ func testInventoryService(store InventoryStore, settings InventorySettingsReader
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
+func TestNormalizeInventoryFilterTradeskillAndSlot(t *testing.T) {
+	got, err := NormalizeInventoryFilter(domain.InventoryFilter{
+		ItemType: " tradeskill ", Slot: "Power Source", Page: 1, PageSize: 50,
+	})
+	if err != nil {
+		t.Fatalf("NormalizeInventoryFilter: %v", err)
+	}
+	if got.ItemType != domain.ItemTypeTradeskill || got.Slot != domain.ItemSlotPowerSource {
+		t.Fatalf("normalized = %+v", got)
+	}
+	if _, err := NormalizeInventoryFilter(domain.InventoryFilter{
+		Slot: "left ear", Page: 1, PageSize: 50,
+	}); err == nil {
+		t.Fatal("left ear was accepted as a canonical slot filter")
+	}
+}
+
 func TestNormalizeInventoryFilter(t *testing.T) {
 	tests := []struct {
 		name             string

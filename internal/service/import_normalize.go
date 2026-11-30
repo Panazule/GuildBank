@@ -131,11 +131,21 @@ func normalizeDigits(digits string) string {
 	return digits
 }
 
-// ClassifyItem applies the Spell/Song/Ancient prefix rule. Equality is checked
-// before the colon; an item containing "Ancient" without a colon stays Item.
-func ClassifyItem(name string) domain.ItemType {
+// ClassifyItem applies source-authoritative tradeskill classification first,
+// then the existing Spell/Song/Ancient prefix rule. The optional argument keeps
+// name-only callers source-compatible; every write path supplies the source
+// flag resolved from Items.
+func ClassifyItem(name string, tradeskill ...bool) domain.ItemType {
+	if len(tradeskill) > 0 && tradeskill[0] {
+		return domain.ItemTypeTradeskill
+	}
 	if spellPrefix.MatchString(strings.TrimSpace(name)) {
 		return domain.ItemTypeSpell
 	}
 	return domain.ItemTypeItem
+}
+
+// IsMergeableItemType reports whether the type consolidates by (type, EQUID).
+func IsMergeableItemType(itemType domain.ItemType) bool {
+	return itemType == domain.ItemTypeSpell || itemType == domain.ItemTypeTradeskill
 }

@@ -15,7 +15,7 @@ import (
 // persisted location, recipient, attribution and soft-delete columns that the
 // public projection deliberately omits.
 const adminInventoryColumns = `GuildBankItemID, EQUID, Name, ItemType, Quantity,
-	ClassString, RaceString, MetadataMissingFg, SourceLocation, LocationGroup,
+	ClassString, RaceString, MetadataMissingFg, SlotsMask, SourceLocation, LocationGroup,
 	LocationSort, GivenTo, DeletedFg, ConsolidatedInto, NameSort, DateAdded,
 	DateOpen, DateBazaar, ModAt, ModBy, ModByUserID`
 
@@ -95,7 +95,7 @@ func (s *Store) GetAdminInventory(ctx context.Context, id int64) (domain.AdminIn
 const adminIssuedSelect = `
 SELECT 1 AS RowKind, m.MovementID AS RowID, i.GuildBankItemID, i.EQUID, i.Name, i.ItemType,
        m.Quantity - COALESCE(r.returned, 0) AS Quantity, i.ClassString, i.RaceString,
-       i.MetadataMissingFg, i.SourceLocation, i.LocationGroup, i.LocationSort, m.Recipient,
+       i.MetadataMissingFg, i.SlotsMask, i.SourceLocation, i.LocationGroup, i.LocationSort, m.Recipient,
        0 AS DeletedFg, NULL AS ConsolidatedInto, i.NameSort, i.DateAdded, i.DateOpen, i.DateBazaar,
        i.ModAt, i.ModBy, i.ModByUserID,
        m.Quantity - COALESCE(r.returned, 0) AS Outstanding,
@@ -114,7 +114,7 @@ WHERE m.MovementType = 'ISSUE' AND m.Quantity > COALESCE(r.returned, 0)`
 // adminLotUnionSelect is the lot-row half of the All tab.
 const adminLotUnionSelect = `
 SELECT 0 AS RowKind, i.GuildBankItemID AS RowID, i.GuildBankItemID, i.EQUID, i.Name, i.ItemType,
-       i.Quantity, i.ClassString, i.RaceString, i.MetadataMissingFg, i.SourceLocation,
+       i.Quantity, i.ClassString, i.RaceString, i.MetadataMissingFg, i.SlotsMask, i.SourceLocation,
        i.LocationGroup, i.LocationSort, i.GivenTo, i.DeletedFg, i.ConsolidatedInto,
        i.NameSort, i.DateAdded, i.DateOpen, i.DateBazaar, i.ModAt, i.ModBy, i.ModByUserID,
        NULL AS Outstanding, NULL AS IssuedAt, NULL AS IssuedBy,
@@ -247,6 +247,10 @@ func adminIssuedWhere(filter domain.AdminInventoryFilter) (string, []any) {
 		where = append(where, "i.ItemType = ?")
 		args = append(args, string(filter.ItemType))
 	}
+	if filter.Slot != "" {
+		where = append(where, "(i.SlotsMask & ?) <> 0")
+		args = append(args, domain.SlotFilterMask(filter.Slot))
+	}
 	if len(where) == 0 {
 		return "", args
 	}
@@ -303,6 +307,7 @@ func scanUnionRow(scanner interface{ Scan(...any) error }) (domain.AdminInventor
 		equid         int64
 		quantity      int64
 		itemType      string
+		slots         sql.NullInt64
 		sourceLoc     sql.NullString
 		locationGroup sql.NullString
 		locationSort  sql.NullString
@@ -318,7 +323,7 @@ func scanUnionRow(scanner interface{ Scan(...any) error }) (domain.AdminInventor
 	)
 	if err := scanner.Scan(&rowKind, &rowID, &item.ID, &equid, &item.Name, &itemType,
 		&quantity, &item.ClassString, &item.RaceString, &item.MetadataMissingFg,
-		&sourceLoc, &locationGroup, &locationSort, &givenTo, &item.DeletedFg,
+		&slots, &sourceLoc, &locationGroup, &locationSort, &givenTo, &item.DeletedFg,
 		&consolidated, &nameSort, &item.DateAdded, &item.DateOpen, &item.DateBazaar,
 		&item.ModAt, &item.ModBy, &modByUserID,
 		&outstanding, &issuedAt, &issuedBy, &sortAt, &sortID); err != nil {
@@ -330,7 +335,8 @@ func scanUnionRow(scanner interface{ Scan(...any) error }) (domain.AdminInventor
 	if item.ID <= 0 || equid < 0 {
 		return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: malformed admin inventory row %d", item.ID)
 	}
-	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) {
+	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) &&
+		itemType != string(domain.ItemTypeTradeskill) {
 		return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: admin inventory row %d has invalid item type", item.ID)
 	}
 	if rowKind == 1 {
@@ -351,6 +357,13 @@ func scanUnionRow(scanner interface{ Scan(...any) error }) (domain.AdminInventor
 	}
 	item.EQUID = uint64(equid)
 	item.ItemType = domain.ItemType(itemType)
+	if slots.Valid {
+		if slots.Int64 < 0 {
+			return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: admin inventory row %d has a negative slot mask", item.ID)
+		}
+		item.SlotsMask = uint64(slots.Int64)
+		item.SlotsKnown = true
+	}
 	item.SourceLocation = sourceLoc.String
 	item.LocationGroup = locationGroup.String
 	item.LocationSort = locationSort.String
@@ -442,6 +455,10 @@ func adminInventoryWhere(filter domain.AdminInventoryFilter) (string, []any) {
 		where = append(where, "ItemType = ?")
 		args = append(args, string(filter.ItemType))
 	}
+	if filter.Slot != "" {
+		where = append(where, "(SlotsMask & ?) <> 0")
+		args = append(args, domain.SlotFilterMask(filter.Slot))
+	}
 	if len(where) == 0 {
 		return "1 = 1", args
 	}
@@ -490,6 +507,7 @@ func scanAdminInventory(scanner interface{ Scan(...any) error }) (domain.AdminIn
 		equid         int64
 		itemType      string
 		quantity      int64
+		slots         sql.NullInt64
 		sourceLoc     sql.NullString
 		locationGroup sql.NullString
 		locationSort  sql.NullString
@@ -500,7 +518,7 @@ func scanAdminInventory(scanner interface{ Scan(...any) error }) (domain.AdminIn
 	)
 	if err := scanner.Scan(&item.ID, &equid, &item.Name, &itemType, &quantity,
 		&item.ClassString, &item.RaceString, &item.MetadataMissingFg,
-		&sourceLoc, &locationGroup, &locationSort, &givenTo, &item.DeletedFg,
+		&slots, &sourceLoc, &locationGroup, &locationSort, &givenTo, &item.DeletedFg,
 		&consolidated, &nameSort, &item.DateAdded, &item.DateOpen, &item.DateBazaar,
 		&item.ModAt, &item.ModBy, &modByUserID); err != nil {
 		if errorsIsNoRows(err) {
@@ -511,12 +529,20 @@ func scanAdminInventory(scanner interface{ Scan(...any) error }) (domain.AdminIn
 	if item.ID <= 0 || equid < 0 || quantity < 1 {
 		return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: malformed admin inventory row %d", item.ID)
 	}
-	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) {
+	if itemType != string(domain.ItemTypeItem) && itemType != string(domain.ItemTypeSpell) &&
+		itemType != string(domain.ItemTypeTradeskill) {
 		return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: admin inventory row %d has invalid item type", item.ID)
 	}
 	item.EQUID = uint64(equid)
 	item.ItemType = domain.ItemType(itemType)
 	item.Quantity = uint32(quantity)
+	if slots.Valid {
+		if slots.Int64 < 0 {
+			return domain.AdminInventoryItem{}, fmt.Errorf("mariadb: admin inventory row %d has a negative slot mask", item.ID)
+		}
+		item.SlotsMask = uint64(slots.Int64)
+		item.SlotsKnown = true
+	}
 	item.SourceLocation = sourceLoc.String
 	item.LocationGroup = locationGroup.String
 	item.LocationSort = locationSort.String
@@ -582,13 +608,16 @@ func (c *adminWriteTx) LockInventory(ctx context.Context, id int64) (domain.Admi
 	return scanAdminInventory(row)
 }
 
-func (c *adminWriteTx) FindActiveSpells(ctx context.Context, equid uint64) ([]domain.AdminInventoryItem, error) {
+func (c *adminWriteTx) FindActiveMergeTargets(ctx context.Context, itemType domain.ItemType, equid uint64) ([]domain.AdminInventoryItem, error) {
+	if !service.IsMergeableItemType(itemType) {
+		return nil, domain.NewValidationError("itemType", "itemType must be Spell or Tradeskill")
+	}
 	rows, err := c.tx.QueryContext(ctx,
 		`SELECT `+adminInventoryColumns+` FROM GuildBankItems
-		WHERE DeletedFg = 0 AND ItemType = 'Spell' AND EQUID = ?
-		ORDER BY GuildBankItemID FOR UPDATE`, equid)
+		WHERE DeletedFg = 0 AND ItemType = ? AND EQUID = ?
+		ORDER BY GuildBankItemID FOR UPDATE`, string(itemType), equid)
 	if err != nil {
-		return nil, mapStoreError("lock active spells", err)
+		return nil, mapStoreError("lock active merge targets", err)
 	}
 	defer rows.Close()
 	items := make([]domain.AdminInventoryItem, 0, 1)
@@ -600,7 +629,7 @@ func (c *adminWriteTx) FindActiveSpells(ctx context.Context, equid uint64) ([]do
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, mapStoreError("read active spells", err)
+		return nil, mapStoreError("read active merge targets", err)
 	}
 	return items, nil
 }
@@ -609,17 +638,21 @@ func (c *adminWriteTx) InsertInventory(ctx context.Context, rows []domain.GuildB
 	return insertInventoryRows(ctx, c.tx, rows)
 }
 
-func (c *adminWriteTx) AddSpellQuantity(ctx context.Context, id int64, qty uint32, at time.Time, actor domain.Actor) error {
+func (c *adminWriteTx) AddMergeQuantity(ctx context.Context, id int64, itemType domain.ItemType,
+	qty uint32, at time.Time, actor domain.Actor) error {
+	if !service.IsMergeableItemType(itemType) {
+		return domain.NewValidationError("itemType", "itemType must be Spell or Tradeskill")
+	}
 	result, err := c.tx.ExecContext(ctx, `UPDATE GuildBankItems
 		SET Quantity=Quantity+?, ModAt=?, ModBy=?, ModByUserID=?
-		WHERE GuildBankItemID=? AND DeletedFg=0 AND ItemType='Spell'`,
-		qty, at.UTC(), actor.UserName, nullableInt64(actor.UserID), id)
+		WHERE GuildBankItemID=? AND DeletedFg=0 AND ItemType=?`,
+		qty, at.UTC(), actor.UserName, nullableInt64(actor.UserID), id, string(itemType))
 	if err != nil {
-		return mapStoreError("merge spell quantity", err)
+		return mapStoreError("merge quantity", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil || affected != 1 {
-		return fmt.Errorf("%w: spell merge target changed", domain.ErrConflict)
+		return fmt.Errorf("%w: merge target changed", domain.ErrConflict)
 	}
 	return nil
 }

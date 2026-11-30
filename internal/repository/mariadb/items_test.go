@@ -13,6 +13,44 @@ func validText(value string) sql.NullString {
 	return sql.NullString{String: value, Valid: true}
 }
 
+func TestItemFromValuesParsesSlotsAndTradeskills(t *testing.T) {
+	got, err := itemFromValues(7, validText("Spider Silk"), validText("1"), validText("1"),
+		validText("24576"), validText("1"))
+	if err != nil {
+		t.Fatalf("itemFromValues: %v", err)
+	}
+	if got.Slots != 24576 || !got.Tradeskill {
+		t.Fatalf("item = %+v, want slots 24576 and tradeskill", got)
+	}
+	blank, err := itemFromValues(8, validText("Sword"), validText("1"), validText("1"),
+		sql.NullString{}, validText("0"))
+	if err != nil {
+		t.Fatalf("itemFromValues blank: %v", err)
+	}
+	if blank.Slots != 0 || blank.Tradeskill {
+		t.Fatalf("blank item = %+v, want zero slots and no tradeskill", blank)
+	}
+}
+
+func TestItemFromValuesRejectsMalformedSlots(t *testing.T) {
+	_, err := itemFromValues(7, validText("Sword"), validText("1"), validText("1"),
+		validText("not-a-mask"), validText("0"))
+	if err == nil || !strings.Contains(err.Error(), "slots") {
+		t.Fatalf("err = %v, want slots error", err)
+	}
+}
+
+func TestItemFromValuesTreatsNonZeroTradeskillAsTrue(t *testing.T) {
+	got, err := itemFromValues(7, validText("Spider Silk"), validText("1"), validText("1"),
+		validText("0"), validText("2"))
+	if err != nil {
+		t.Fatalf("itemFromValues: %v", err)
+	}
+	if !got.Tradeskill {
+		t.Fatal("non-zero tradeskills value was not treated as true")
+	}
+}
+
 func TestItemFromValuesMapsPhysicalColumnsToLogicalContract(t *testing.T) {
 	tests := []struct {
 		name        string

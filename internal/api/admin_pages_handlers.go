@@ -301,8 +301,10 @@ func createInputFromForm(c *gin.Context) (domain.CreateItemInput, adminFormValue
 		in.ItemType = domain.ItemTypeItem
 	case "spell":
 		in.ItemType = domain.ItemTypeSpell
+	case "tradeskill":
+		in.ItemType = domain.ItemTypeTradeskill
 	default:
-		fields["itemType"] = "Choose Item or Spell"
+		fields["itemType"] = "Choose Item, Spell or Tradeskill"
 	}
 	if values.EQUID == "" {
 		// Name-first: the service resolves an exact item name. An omitted EQUID is

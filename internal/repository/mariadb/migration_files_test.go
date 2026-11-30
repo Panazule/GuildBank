@@ -23,6 +23,7 @@ var expectedMigrationHashes = map[string]string{
 	"migrations/0006_inventory_movement.sql":        "f8e54995c21ad24b5cc04e0f63ddaea95c2a04eb4624445c89b9f530bc30807e",
 	"migrations/0007_movement_related_movement.sql": "1b3d78fbfa4583a7cf155c838d874ab83f0afb4f42fce60eda5064d75dfb0c40",
 	"migrations/0008_inventory_request.sql":         "e109f3599803018e857c90b081ad7d772363136b32d80c575743dbf61cc066ba",
+	"migrations/0009_inventory_classification.sql":  "5778a06ccb4ac4728778068b3470afb5d7dff670f84efbc49ef04f3da96bade7",
 }
 
 func TestMigrationManifest(t *testing.T) {
