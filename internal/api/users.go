@@ -449,7 +449,8 @@ func (h *usersHandler) renderDetail(c *gin.Context, status int, user domain.User
 		actorRole = session.User.Role()
 	}
 	row := userRowViewOf(user, actorID, actorRole, enabledAdmins)
-	row.DiscordUserName = h.discordName(c, user.ID)
+	discord := h.discordAdminSection(c, user, row.OutOfReach)
+	row.DiscordUserName = discord.UserName
 	data := userDetailPageData{
 		pageData: pageData{
 			Title: user.UserName, CSRF: CSRF(c), User: currentUserPointer(c),
@@ -458,6 +459,7 @@ func (h *usersHandler) renderDetail(c *gin.Context, status int, user domain.User
 		Row: row, Roles: userRoleOptions(row.Role, assignableRoles(c)), EnabledAdmins: enabledAdmins,
 		Form:       userFormValues{UserName: user.UserName, AccessLevel: user.AccessLevel},
 		Characters: characters,
+		Discord:    discord,
 	}
 	data.Notice = userNotice(c.Query("notice"))
 	h.views.adminUserDetail(c, status, data)
@@ -545,6 +547,75 @@ func (h *usersHandler) resetForm(c *gin.Context) {
 		return
 	}
 	c.Redirect(http.StatusSeeOther, accountDetailURL(id, "password-reset"))
+}
+
+// unlinkDiscordForm is the HTML adapter for the administrator unlink. The
+// service re-reads the target, applies the rank ceiling and refuses a
+// passwordless account, so the withheld control on the page is advisory only.
+func (h *usersHandler) unlinkDiscordForm(c *gin.Context) {
+	id, ok := parseAdminID(c, true)
+	if !ok {
+		return
+	}
+	actor, ok := adminActor(c)
+	if !ok {
+		return
+	}
+	if err := h.discord.AdminUnlink(c.Request.Context(), id, actor,
+		GetRequestID(c), c.ClientIP()); err != nil {
+		h.discordUnlinkFormFailure(c, id, err)
+		return
+	}
+	c.Redirect(http.StatusSeeOther, accountDetailURL(id, "discord-unlinked"))
+}
+
+func (h *usersHandler) discordUnlinkFormFailure(c *gin.Context, id int64, err error) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		c.Redirect(http.StatusSeeOther, accountDetailURL(id, "discord-not-linked"))
+	case errors.Is(err, domain.ErrForbidden):
+		h.views.errorPage(c, http.StatusForbidden,
+			"You do not have permission to unlink Discord from that account.")
+	case errors.Is(err, domain.ErrConflict):
+		h.detailFailure(c, id, err, nil)
+	case errors.Is(err, domain.ErrUnavailable):
+		h.pageError(c, err)
+	default:
+		h.pageError(c, err)
+	}
+}
+
+// unlinkDiscord is the JSON API adapter. It shares AdminUnlink with the form, so
+// both transports enforce the same authorization and lockout rule.
+func (h *usersHandler) unlinkDiscord(c *gin.Context) {
+	id, ok := parseAdminID(c, false)
+	if !ok {
+		return
+	}
+	actor, ok := adminActor(c)
+	if !ok {
+		return
+	}
+	if err := h.discord.AdminUnlink(c.Request.Context(), id, actor,
+		GetRequestID(c), c.ClientIP()); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			writeError(c, http.StatusNotFound, "not_found", "no Discord account is linked")
+		case errors.Is(err, domain.ErrForbidden):
+			writeError(c, http.StatusForbidden, "forbidden",
+				"you cannot unlink Discord from that account")
+		case errors.Is(err, domain.ErrConflict):
+			writeError(c, http.StatusConflict, "password_required",
+				"set a password before unlinking Discord")
+		case errors.Is(err, domain.ErrUnavailable):
+			writeError(c, http.StatusServiceUnavailable, "discord_unavailable",
+				"Discord account data is unavailable")
+		default:
+			respondError(c, h.logger, err)
+		}
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *usersHandler) deleteForm(c *gin.Context) {
@@ -643,18 +714,37 @@ func (h *usersHandler) respondApproval(c *gin.Context, approve bool) {
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"user": userResponseOf(updated)}})
 }
 
-// discordName reads the linked Discord display name for the detail page. A
-// missing configuration or an unlinked account yields empty text; the page must
-// never fail because of it.
-func (h *usersHandler) discordName(c *gin.Context, userID int64) string {
-	if h.discord == nil {
-		return ""
-	}
-	identity, err := h.discord.Identity(c.Request.Context(), userID)
+// discordAdminSection reads the stored Discord identity for the account detail
+// page. The section is independent of whether Discord OAuth is currently
+// enabled: an administrator can still see and remove an existing association.
+// A read failure is logged and shown as unknown rather than falsely reported as
+// "Not Linked".
+func (h *usersHandler) discordAdminSection(c *gin.Context, user domain.User, outOfReach bool) adminDiscordView {
+	identity, err := h.discord.Identity(c.Request.Context(), user.ID)
 	if err != nil {
-		return ""
+		h.logger.Error("discord identity read failed for admin account page",
+			"request_id", GetRequestID(c), "user_id", user.ID, "error", err)
+		return adminDiscordView{}
 	}
-	return identity.DiscordUserName
+	section := adminDiscordView{Readable: true, Linked: identity.Linked()}
+	if !section.Linked {
+		return section
+	}
+	section.UserName = identity.DiscordUserName
+	section.UserID = identity.DiscordUserID
+	if identity.LinkedAt != nil {
+		section.LinkedText = identity.LinkedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	switch {
+	case !user.HasPassword:
+		section.BlockedReason = "This account has no password, so Discord is its only way to sign in. " +
+			"Unlinking would lock the owner out. Reset the password first."
+	case outOfReach:
+		section.BlockedReason = "Only an Administrator can unlink Discord from an account that outranks them."
+	default:
+		section.CanUnlink = true
+	}
+	return section
 }
 
 // pageError renders a page-level failure. A missing row is 404; an unavailable
@@ -913,6 +1003,10 @@ func userNotice(code string) string {
 		return "The account was deleted."
 	case "character-removed":
 		return "The character name was removed from that account."
+	case "discord-unlinked":
+		return "The Discord account was unlinked. The account, role, status, password and characters were unchanged."
+	case "discord-not-linked":
+		return "No Discord account is linked to that account."
 	case "approved":
 		return "The account was approved. The user can now sign in."
 	case "approval-withdrawn":

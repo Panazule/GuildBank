@@ -315,6 +315,9 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	// select, so each call maps to exactly one audit event (D-SR §8.2).
 	officer.POST("/admin/users/:id/approve", usersHandler.approveForm)
 	officer.POST("/admin/users/:id/withdraw-approval", usersHandler.withdrawApprovalForm)
+	// Administrative Discord unlink is visibility and unlinking only. Linking,
+	// replacement and reassignment remain self-service and are not exposed here.
+	officer.POST("/admin/users/:id/discord/unlink", usersHandler.unlinkDiscordForm)
 	officer.GET("/api/v1/users", usersHandler.list)
 	officer.POST("/api/v1/users", usersHandler.create)
 	officer.PUT("/api/v1/users/:id", usersHandler.update)
@@ -322,6 +325,7 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	officer.POST("/api/v1/users/:id/password", usersHandler.resetPassword)
 	officer.POST("/api/v1/users/:id/approve", usersHandler.approveAPI)
 	officer.POST("/api/v1/users/:id/withdraw-approval", usersHandler.withdrawApprovalAPI)
+	officer.DELETE("/api/v1/users/:id/discord", usersHandler.unlinkDiscord)
 	officer.DELETE("/api/v1/users/:id", usersHandler.remove)
 
 	// Application configuration and character-name removal stay

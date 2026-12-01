@@ -175,6 +175,11 @@ var routeMatrix = map[string]routeClass{
 	"POST /api/v1/users/:id/approve":           classOfficer,
 	"POST /api/v1/users/:id/withdraw-approval": classOfficer,
 
+	// The administrative Discord view is account administration. Unlinking is
+	// visibility/removal only and still applies the service's rank ceiling.
+	"POST /admin/users/:id/discord/unlink": classOfficer,
+	"DELETE /api/v1/users/:id/discord":     classOfficer,
+
 	// Administrators may remove a character name from any account (D4).
 	"POST /admin/users/:id/characters/:characterID/delete": classAdmin,
 	"DELETE /api/v1/users/:id/characters/:characterID":     classAdmin,

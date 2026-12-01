@@ -647,6 +647,25 @@ type userDetailPageData struct {
 	// Characters is the account's profile list. Administrators may remove a
 	// name here (D4) but can never move it to another account.
 	Characters []characterView
+	// Discord is the administrator's read-only linkage view and the guarded
+	// unlink action. Self-service remains on the profile page.
+	Discord adminDiscordView
+}
+
+// adminDiscordView is the account-detail Discord section. Readable is false only
+// when the stored identity could not be read; an unlinked account is readable
+// and has Linked=false.
+type adminDiscordView struct {
+	Readable   bool
+	Linked     bool
+	UserName   string
+	UserID     string
+	LinkedText string
+	// CanUnlink is false for a passwordless account (D-SR-18), an account above
+	// the actor's rank, or when no identity is linked.
+	CanUnlink bool
+	// BlockedReason explains why a linked identity has no unlink control.
+	BlockedReason string
 }
 
 type accountPasswordPageData struct {

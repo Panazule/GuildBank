@@ -134,6 +134,13 @@ unreachable, or no guild ID configured — creates a `PendingApproval` account
 with no session, which an Administrator approves from `/admin/users`
 (`?status=pending`).
 
+Account detail pages show the stored Discord status (Linked or Not Linked, with
+the Discord username and ID when linked). Officers and Administrators can unlink
+Discord from an account they administer, subject to the same rank ceiling as
+other account actions. A passwordless account is refused because Discord is its
+only way to sign in; reset a password first. Administrators cannot link,
+replace or reassign a Discord identity on another account.
+
 ## Endpoints
 
 | Method | Path | Behaviour |
@@ -173,6 +180,8 @@ with no session, which an Administrator approves from `/admin/users`
 | POST | `/register/complete` | Create the account; `303 /` (approved + signed in) or `303 /login?notice=registration-pending`; `409`/`422` re-render the form |
 | POST | `/admin/users/:id/approve`, `/api/v1/users/:id/approve` | Administrator approval of a pending account; one audit event per call |
 | POST | `/admin/users/:id/withdraw-approval`, `/api/v1/users/:id/withdraw-approval` | Return an approved account to pending; every session is revoked |
+| POST | `/admin/users/:id/discord/unlink` | HTML form adapter for the administrative Discord unlink; blocked for a passwordless account or an out-of-reach target |
+| DELETE | `/api/v1/users/:id/discord` | Unlink Discord from another account through the JSON API; same rank ceiling and `409 password_required` rule |
 | POST | `/account/discord/unlink` | HTML form adapter that unlinks Discord |
 | GET | `/api/v1/me/discord` | The account's linked Discord identity (`linked`, name, date) |
 | DELETE | `/api/v1/me/discord` | Unlink Discord from the signed-in account; `409 password_required` while the account has no password |

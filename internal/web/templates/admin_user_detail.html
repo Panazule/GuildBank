@@ -88,6 +88,40 @@
     </form>
     {{end}}
 
+    <h2>Discord Status</h2>
+    {{if not .Discord.Readable}}
+    <div class="alert alert-warn" role="status">Discord linkage status could not be read. The account itself is unaffected.</div>
+    {{else}}
+    <p>Status: <strong>{{if .Discord.Linked}}Linked{{else}}Not Linked{{end}}</strong></p>
+    {{if .Discord.Linked}}
+    <dl class="detail-list">
+      <div>
+        <dt>Discord Username</dt>
+        <dd>{{if .Discord.UserName}}{{.Discord.UserName}}{{else}}—{{end}}</dd>
+      </div>
+      <div>
+        <dt>Discord User ID</dt>
+        <dd class="mono">{{.Discord.UserID}}</dd>
+      </div>
+      {{if .Discord.LinkedText}}
+      <div>
+        <dt>Linked</dt>
+        <dd>{{.Discord.LinkedText}}</dd>
+      </div>
+      {{end}}
+    </dl>
+    <p class="muted">Unlinking removes only the Discord association. The account, role, status, password and characters are unchanged.</p>
+    {{if .Discord.CanUnlink}}
+    <form method="post" action="/admin/users/{{$.Row.ID}}/discord/unlink" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <button type="submit" class="secondary">Unlink Discord Account</button>
+    </form>
+    {{else if .Discord.BlockedReason}}
+    <div class="alert alert-warn" role="status">{{.Discord.BlockedReason}}</div>
+    {{end}}
+    {{end}}
+    {{end}}
+
     <h2>Characters</h2>
     <p class="muted">Profile names this account can use as a requester. Administrators may remove a name but cannot move it to another account.</p>
     {{if .Characters}}

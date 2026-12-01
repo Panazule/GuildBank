@@ -71,6 +71,14 @@ func (f *fakeDiscordStore) DiscordIdentity(ctx context.Context, userID int64) (d
 	return identity, nil
 }
 
+func (f *fakeDiscordStore) GetUserByID(ctx context.Context, userID int64) (domain.User, error) {
+	user, ok := f.users[userID]
+	if !ok {
+		return domain.User{}, domain.ErrNotFound
+	}
+	return user, nil
+}
+
 func (f *fakeDiscordStore) DiscordUserIDOwner(ctx context.Context, discordUserID string) (int64, error) {
 	for userID, identity := range f.identities {
 		if identity.DiscordUserID == discordUserID {
@@ -322,6 +330,96 @@ func TestUnlinkClearsAndAudits(t *testing.T) {
 	}
 	if err := svc.Unlink(context.Background(), discordUser(), "", ""); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("second Unlink = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAdminUnlinkClearsIdentityAndAuditsActor(t *testing.T) {
+	svc, store, _, sink := newDiscordFixture(enabledDiscordSettings())
+	target := domain.User{ID: 2, UserName: "Keeper", AccessLevel: string(domain.RoleMember),
+		PasswordHash: "stored-hash", HasPassword: true, AccountStatus: string(domain.AccountStatusApproved)}
+	store.users[target.ID] = target
+	store.identities[target.ID] = domain.DiscordIdentity{UserID: target.ID,
+		DiscordUserID: "123456789012345678", DiscordUserName: "Keldor"}
+	actor := domain.Actor{UserID: 1, UserName: "admin", Role: domain.RoleAdmin, IsAdmin: true}
+
+	if err := svc.AdminUnlink(context.Background(), target.ID, actor, "req-admin", "203.0.113.7"); err != nil {
+		t.Fatalf("AdminUnlink: %v", err)
+	}
+	if store.clearCalls != 1 || len(store.identities) != 0 {
+		t.Fatalf("clear calls = %d, identities = %v", store.clearCalls, store.identities)
+	}
+	if store.users[target.ID].PasswordHash != "stored-hash" || !store.users[target.ID].HasPassword {
+		t.Fatalf("unlink changed non-Discord account state: %+v", store.users[target.ID])
+	}
+	entry := sink.entries[len(sink.entries)-1]
+	if entry.EventType != "DISCORD_UNLINKED" || entry.TableName != "Users" ||
+		entry.RecordID != "2" || entry.UserID != actor.UserID || entry.UserName != "admin" {
+		t.Fatalf("audit = %+v", entry)
+	}
+	if !strings.Contains(string(entry.OldValues), "Keldor") ||
+		!strings.Contains(string(entry.NewValues), `"method":"administrator"`) {
+		t.Fatalf("audit values = %s -> %s", entry.OldValues, entry.NewValues)
+	}
+	if entry.CorrelationID != "req-admin" || entry.SourceIP != "203.0.113.7" {
+		t.Fatalf("audit correlation = %+v", entry)
+	}
+}
+
+func TestAdminUnlinkRequiresAdministrationRightsAndRank(t *testing.T) {
+	svc, store, _, _ := newDiscordFixture(enabledDiscordSettings())
+	member := domain.User{ID: 2, UserName: "Keeper", AccessLevel: string(domain.RoleMember), HasPassword: true}
+	adminTarget := domain.User{ID: 3, UserName: "Solo", AccessLevel: string(domain.RoleAdmin), HasPassword: true}
+	store.users[member.ID] = member
+	store.users[adminTarget.ID] = adminTarget
+	for _, id := range []int64{member.ID, adminTarget.ID} {
+		store.identities[id] = domain.DiscordIdentity{UserID: id,
+			DiscordUserID: "123456789012345678", DiscordUserName: "Keldor"}
+	}
+	ctx := context.Background()
+
+	memberActor := domain.Actor{UserID: 4, UserName: "member", Role: domain.RoleMember}
+	if err := svc.AdminUnlink(ctx, member.ID, memberActor, "", ""); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member actor = %v, want ErrForbidden", err)
+	}
+	officerActor := domain.Actor{UserID: 5, UserName: "officer", Role: domain.RoleOfficer}
+	if err := svc.AdminUnlink(ctx, member.ID, officerActor, "", ""); err != nil {
+		t.Fatalf("officer unlinking a member: %v", err)
+	}
+	if err := svc.AdminUnlink(ctx, adminTarget.ID, officerActor, "", ""); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("officer unlinking an administrator = %v, want ErrForbidden", err)
+	}
+	if !store.identities[adminTarget.ID].Linked() {
+		t.Fatal("the refused rank-ceiling unlink cleared the administrator identity")
+	}
+	if store.clearCalls != 1 {
+		t.Fatalf("clear calls = %d, want only the permitted unlink", store.clearCalls)
+	}
+}
+
+func TestAdminUnlinkRefusesPasswordlessAndUnlinkedTargets(t *testing.T) {
+	svc, store, _, _ := newDiscordFixture(enabledDiscordSettings())
+	target := domain.User{ID: 2, UserName: "Keldor", AccessLevel: string(domain.RoleMember),
+		HasPassword: false, AccountStatus: string(domain.AccountStatusApproved)}
+	store.users[target.ID] = target
+	store.identities[target.ID] = domain.DiscordIdentity{UserID: target.ID,
+		DiscordUserID: "123456789012345678", DiscordUserName: "Keldor"}
+	actor := domain.Actor{UserID: 1, UserName: "admin", Role: domain.RoleAdmin, IsAdmin: true}
+	ctx := context.Background()
+
+	if err := svc.AdminUnlink(ctx, target.ID, actor, "", ""); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("passwordless AdminUnlink = %v, want ErrConflict", err)
+	}
+	if store.clearCalls != 0 || !store.identities[target.ID].Linked() {
+		t.Fatal("a refused passwordless unlink cleared the identity")
+	}
+
+	unlinked := domain.User{ID: 3, UserName: "Unlinked", AccessLevel: string(domain.RoleMember), HasPassword: true}
+	store.users[unlinked.ID] = unlinked
+	if err := svc.AdminUnlink(ctx, unlinked.ID, actor, "", ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unlinked AdminUnlink = %v, want ErrNotFound", err)
+	}
+	if err := svc.AdminUnlink(ctx, 999, actor, "", ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown target = %v, want ErrNotFound", err)
 	}
 }
 

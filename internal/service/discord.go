@@ -114,11 +114,14 @@ type DiscordAPI interface {
 }
 
 // DiscordIdentityStore persists the identity columns and answers the "who
-// already owns this Discord account" question, in both directions.
+// already owns this Discord account" question, in both directions. GetUserByID
+// lets an administrator unlink re-read the target's current role and password
+// capability instead of trusting a page render.
 type DiscordIdentityStore interface {
 	DiscordIdentity(ctx context.Context, userID int64) (domain.DiscordIdentity, error)
 	DiscordUserIDOwner(ctx context.Context, discordUserID string) (int64, error)
 	UserByDiscordID(ctx context.Context, discordUserID string) (domain.User, error)
+	GetUserByID(ctx context.Context, userID int64) (domain.User, error)
 	SetDiscordIdentity(ctx context.Context, userID int64, discordUserID, discordUserName string,
 		at time.Time, modBy string) error
 	ClearDiscordIdentity(ctx context.Context, userID int64, at time.Time, modBy string) error
@@ -328,6 +331,55 @@ func (s *DiscordService) Unlink(ctx context.Context, user domain.User, correlati
 		map[string]string{"discordUserId": identity.DiscordUserID,
 			"discordUserName": identity.DiscordUserName},
 		map[string]string{}, correlationID, sourceIP)
+	return nil
+}
+
+// AdminUnlink removes another account's Discord identity on an administrator's
+// behalf. It is deliberately narrower than Unlink: the actor must be able to
+// administer accounts and must not be acting on an account above their rank.
+//
+// The target is re-read from storage so a stale page cannot bypass the rank
+// ceiling or the password capability. A passwordless account is refused for the
+// same reason as self-service (D-SR-18): Discord is its only credential, so
+// removing the link would lock the owner out. Only the three Discord columns are
+// cleared; the account, role, status, password and characters are untouched.
+func (s *DiscordService) AdminUnlink(ctx context.Context, targetID int64, actor domain.Actor,
+	correlationID, sourceIP string) error {
+	if s == nil || s.store == nil {
+		return domain.ErrUnavailable
+	}
+	if !actor.CanManageUsers() {
+		return domain.ErrForbidden
+	}
+	if targetID <= 0 {
+		return domain.ErrNotFound
+	}
+	target, err := s.store.GetUserByID(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if !actor.CanManageRole(target.Role()) {
+		return domain.ErrForbidden
+	}
+	identity, err := s.store.DiscordIdentity(ctx, target.ID)
+	if err != nil {
+		return err
+	}
+	if !identity.Linked() {
+		return domain.ErrNotFound
+	}
+	if !target.HasPassword {
+		return fmt.Errorf("%w: set a password before unlinking Discord", domain.ErrConflict)
+	}
+	at := s.now().UTC()
+	if err := s.store.ClearDiscordIdentity(ctx, target.ID, at, actor.UserName); err != nil {
+		return err
+	}
+	writeAudit(ctx, s.audit, s.logger, at, "DISCORD_UNLINKED", "Users",
+		strconv.FormatInt(target.ID, 10), actor,
+		map[string]string{"discordUserId": identity.DiscordUserID,
+			"discordUserName": identity.DiscordUserName},
+		map[string]string{"method": "administrator"}, correlationID, sourceIP)
 	return nil
 }
 

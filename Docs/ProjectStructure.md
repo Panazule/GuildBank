@@ -98,7 +98,7 @@ GuildBank/
 │   │   ├── admin_movement_pages.go Issue/Return/movement-history pages and forms
 │   │   ├── admin_movements.go    Issue/Return/movement-history JSON handlers
 │   │   ├── admin_audit.go        Audit viewer and per-record history handlers
-│   │   ├── users.go              Account list/create/detail pages, JSON API and the Set/Change own password page and endpoints
+│   │   ├── users.go              Account list/create/detail pages (including Discord status/unlink), JSON API and the Set/Change own password page and endpoints
 │   │   ├── profile.go            Profile page and /api/v1/me/characters (owner-scoped)
 │   │   ├── roster_pages.go       Officer/Administrator OpenDKP character list and refresh handler
 │   │   ├── discord.go            Discord link start (GET navigation + POST JSON), callback, unlink, identity API, sign-in start/callback
@@ -116,7 +116,7 @@ GuildBank/
 │   ├── web/
 │   │   ├── embed.go              Embedded template/static filesystems
 │   │   ├── embed_test.go         Import guard + embed checks
-│   │   ├── templates/            setup, login, settings, imports, import_detail, inventory_list, inventory_detail, admin_inventory, admin_inventory_form, admin_inventory_detail, admin_inventory_issue, admin_inventory_return, admin_inventory_history, admin_remove, admin_restore, admin_bulk_remove, admin_audit, admin_users, admin_user_new, admin_user_detail, admin_opendkp_characters, account_password, account_profile, error, partials
+│   │   ├── templates/            setup, login, login_password, settings, imports, import_detail, inventory_list, inventory_detail, admin_inventory, admin_inventory_form, admin_inventory_detail, admin_inventory_issue, admin_inventory_return, admin_inventory_history, admin_remove, admin_restore, admin_bulk_remove, admin_audit, admin_users, admin_user_new, admin_user_detail, admin_opendkp_characters, account_password, account_profile, error, partials
 │   │   └── static/               app.css, setup.js, imports.js and admin_inventory.js
 │   └── platform/
 │       ├── config/
