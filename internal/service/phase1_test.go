@@ -191,6 +191,29 @@ func TestLoginCreatesHashedSessionAndAuthenticates(t *testing.T) {
 	}
 }
 
+// TestIssueSessionRecordsLastLogin pins the shared authentication timestamp.
+// Discord sign-in, setup and auto-approved registration all reach this method
+// rather than logging in through a password, so the write must live here.
+func TestIssueSessionRecordsLastLogin(t *testing.T) {
+	auth, users, sessions, _ := authFixture(t)
+	want := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+
+	result, err := auth.IssueSession(context.Background(),
+		domain.User{ID: 1, UserName: "admin", AccessLevel: domain.AccessAdmin}, "10.0.0.7", "test")
+	if err != nil {
+		t.Fatalf("IssueSession: %v", err)
+	}
+	if !users.updated.Equal(want) {
+		t.Fatalf("UpdateLastLogin = %v, want %v", users.updated, want)
+	}
+	if result.User.LastLogin == nil || !result.User.LastLogin.Equal(want) {
+		t.Fatalf("returned LastLogin = %v, want %v", result.User.LastLogin, want)
+	}
+	if len(sessions.created) != 1 {
+		t.Fatalf("sessions created = %d, want 1", len(sessions.created))
+	}
+}
+
 func TestLoginFailuresAreGenericAndRateLimited(t *testing.T) {
 	auth, _, _, _ := authFixture(t)
 	ctx := context.Background()

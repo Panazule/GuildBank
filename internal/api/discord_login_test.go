@@ -85,6 +85,12 @@ func TestLoginPageShowsDiscordButtonOnlyWhenConfigured(t *testing.T) {
 	if strings.Contains(string(body), "/auth/discord") {
 		t.Fatal("the Discord button is rendered while sign-in is not configured")
 	}
+	if strings.Contains(string(body), `action="/api/v1/auth/login"`) {
+		t.Fatalf("the primary login page still contains the password form: %s", body)
+	}
+	if !strings.Contains(string(body), `href="/login/password"`) {
+		t.Fatalf("the primary login page has no password-page link: %s", body)
+	}
 
 	h.loginAs(t, "admin")
 	h.saveSettings(t, discordSettingsPayload())
@@ -93,8 +99,19 @@ func TestLoginPageShowsDiscordButtonOnlyWhenConfigured(t *testing.T) {
 	if !strings.Contains(string(body), `href="/auth/discord"`) {
 		t.Fatalf("login page has no Discord button: %s", body)
 	}
-	if !strings.Contains(string(body), `action="/api/v1/auth/login"`) {
-		t.Fatal("the password form disappeared")
+	if !strings.Contains(string(body), `class="link primary auth-primary"`) {
+		t.Fatalf("the Discord action is not the primary action: %s", body)
+	}
+	if strings.Contains(string(body), `action="/api/v1/auth/login"`) {
+		t.Fatalf("the primary login page still contains the password form: %s", body)
+	}
+	if !strings.Contains(string(body), `href="/login/password"`) {
+		t.Fatalf("the primary login page has no password-page link: %s", body)
+	}
+
+	resp, body := h.request(http.MethodGet, "/login/password", "", nil, "text/html")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `action="/api/v1/auth/login"`) {
+		t.Fatalf("dedicated password page = %d: %s", resp.StatusCode, body)
 	}
 }
 

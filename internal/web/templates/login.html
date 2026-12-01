@@ -6,32 +6,25 @@
   {{template "nav" .}}
   <main class="card narrow">
     <h1>Sign in</h1>
-    <p class="muted">Administrator access is required to manage settings.</p>
+    <p class="muted">Discord is the preferred way to sign in to GuildBank.</p>
     {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
     {{if .Notice}}<div class="alert alert-ok" role="status">{{.Notice}}</div>{{end}}
     {{if .DiscordNotice}}<div class="alert alert-error" role="alert">{{.DiscordNotice}}</div>{{end}}
-    <form method="post" action="/api/v1/auth/login" class="stack">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <input type="hidden" name="next" value="{{.Next}}">
-      <label>
-        Username
-        <input name="UserName" autocomplete="username" required autofocus>
-      </label>
-      <label>
-        Password
-        <input name="Password" type="password" autocomplete="current-password" required>
-      </label>
-      <button type="submit" class="primary">Sign in</button>
-    </form>
     {{if .Discord}}
-    <p class="muted">or</p>
-    <p><a class="link primary" href="/auth/discord{{if .Next}}?next={{urlquery .Next}}{{end}}">Sign in with Discord</a></p>
-    <p class="help">Discord sign-in only works for accounts that have already linked Discord from their profile.</p>
+      <div class="auth-login-actions">
+        <a class="link primary auth-primary" href="/auth/discord{{if .Next}}?next={{urlquery .Next}}{{end}}">Sign in with Discord</a>
+      </div>
+      <p class="help">Discord sign-in only works for accounts that have already linked Discord from their profile.</p>
+    {{else}}
+      <div class="alert alert-warn" role="status">Discord sign-in is not configured. Use your username and password.</div>
     {{end}}
+    <p class="auth-alternate"><a class="link" href="/login/password{{if .Next}}?next={{urlquery .Next}}{{end}}">Use username and password</a></p>
     {{if .SelfRegistration}}
-    <p class="muted">or</p>
-    <p><a class="link" href="/register">Create account</a></p>
-    <p class="help">Self-registration uses your Discord account. Guild membership is verified; an officer approves the account when it cannot be.</p>
+      <hr class="auth-divider">
+      <div class="auth-register">
+        <p><a class="link" href="/register">Create account</a></p>
+        <p class="help">Self-registration uses your Discord account. Guild membership is verified; an officer approves the account when it cannot be.</p>
+      </div>
     {{end}}
   </main>
   {{template "footer" .}}

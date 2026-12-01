@@ -70,7 +70,7 @@ type adminHomePageData struct {
 type loginPageData struct {
 	pageData
 	Next string
-	// Discord shows the alternative sign-in button. It is true only when an
+	// Discord shows the primary sign-in action. It is true only when an
 	// Administrator enabled Discord sign-in with a complete configuration.
 	Discord bool
 	// SelfRegistration shows the Create account link. It is true only when the
@@ -763,6 +763,10 @@ type importDetailPageData struct {
 
 func (v *views) login(c *gin.Context, status int, data loginPageData) {
 	v.render(c, status, "login.html", data)
+}
+
+func (v *views) loginPassword(c *gin.Context, status int, data loginPageData) {
+	v.render(c, status, "login_password.html", data)
 }
 
 func (v *views) register(c *gin.Context, status int, data registerPageData) {

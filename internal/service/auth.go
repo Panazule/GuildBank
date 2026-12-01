@@ -113,18 +113,16 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 		return LoginResult{}, domain.ErrUnauthorized
 	}
 
-	now := s.now().UTC()
-	if err := s.users.UpdateLastLogin(ctx, user.ID, now); err != nil {
-		return LoginResult{}, fmt.Errorf("record login: %w", err)
-	}
-	user.LastLogin = &now
 	s.limiter.Reset(key)
 
 	return s.issueSession(ctx, user, in.ClientIP, in.UserAgent)
 }
 
-// IssueSession creates a session for an already-authenticated user. Setup uses
-// it to finish with a working administrator session.
+// IssueSession creates a session for an already-authenticated user. Setup,
+// self-registration and Discord sign-in use it after their own credential or
+// approval checks. Because reaching this method means authentication succeeded,
+// it also records LastLogin: every successful sign-in method must behave the
+// same way in the account list and user detail pages.
 func (s *AuthService) IssueSession(ctx context.Context, user domain.User, clientIP, userAgent string) (LoginResult, error) {
 	return s.issueSession(ctx, user, clientIP, userAgent)
 }
@@ -140,6 +138,14 @@ func (s *AuthService) issueSession(ctx context.Context, user domain.User, client
 		policy = domain.DefaultSessionPolicy
 	}
 	now := s.now().UTC()
+	// Record the successful authentication before issuing the session. Password
+	// Login used to do this itself, while Discord called IssueSession directly
+	// and left LastLogin NULL; keeping it here makes the method an authentication
+	// fact rather than a property of one sign-in flow.
+	if err := s.users.UpdateLastLogin(ctx, user.ID, now); err != nil {
+		return LoginResult{}, fmt.Errorf("record login: %w", err)
+	}
+	user.LastLogin = &now
 	id, err := randomHex(s.random, 16)
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("generate session id: %w", err)

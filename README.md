@@ -125,7 +125,9 @@ Register these redirect URIs in the Discord developer portal:
 | Self-registration | `PublicBaseUrl + /register/discord/callback` | `identify guilds` |
 
 Only registration requests `guilds`; linking and sign-in are never widened
-(D-SR-13). With `SelfRegistrationEnabled` on and a `DiscordGuildId` set, a
+(D-SR-13). Discord is the primary action on `/login`; the username/password
+form lives at `/login/password` and remains available for every existing
+account. With `SelfRegistrationEnabled` on and a `DiscordGuildId` set, a
 visitor whose Discord account is a member of that guild is created `Approved`
 and signed in immediately. Every other outcome — not a member, Discord
 unreachable, or no guild ID configured — creates a `PendingApproval` account
@@ -145,8 +147,9 @@ with no session, which an Administrator approves from `/admin/users`
 | GET | `/inventory/:id` | Public item detail for one active `GuildBankItemID`; absent/deleted `404` |
 | GET | `/api/v1/items` | Public paginated inventory JSON with the same filters and sort contract |
 | GET | `/api/v1/items/:id` | Public item-detail JSON; absent/deleted `404` |
-| GET | `/login` | Login page (redirects to setup while setup is pending) |
-| POST | `/api/v1/auth/login` | Verify credentials, set the session cookie, return JSON or, for HTML, redirect to the requested page or the inventory page (`/`) |
+| GET | `/login` | Discord-primary sign-in page; redirects to setup while setup is pending |
+| GET | `/login/password` | Dedicated username/password sign-in page |
+| POST | `/api/v1/auth/login` | Verify credentials, set the session cookie, return JSON or, for HTML, redirect to the requested page or the inventory page (`/`); HTML failures re-render `/login/password` |
 | POST | `/api/v1/auth/logout` | Revoke the session; requires authentication and CSRF |
 | GET | `/api/v1/auth/session` | Current account, role and expiry; any signed-in role |
 | GET | `/api/v1/auth/csrf` | Issue a signed CSRF token for API clients |

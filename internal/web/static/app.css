@@ -196,6 +196,18 @@ button.secondary:hover { border-color: var(--accent); }
 }
 
 .auth-page main.card { margin-top: clamp(2rem, 10vh, 6rem); }
+.auth-login-actions { margin: 1.5rem 0 0.75rem; }
+.auth-primary {
+  display: block;
+  width: 100%;
+  padding: 0.9rem 1rem;
+  font-size: 1.05rem;
+  text-align: center;
+}
+.auth-alternate { margin: 1rem 0 0; text-align: center; font-size: 0.95rem; }
+.auth-divider { margin: 1.75rem 0 1.25rem; border: 0; border-top: 1px solid var(--border); }
+.auth-register { text-align: center; }
+.auth-register p { margin: 0.35rem 0; }
 
 @media (max-width: 560px) {
   .steps { grid-template-columns: repeat(2, 1fr); }

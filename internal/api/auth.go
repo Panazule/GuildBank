@@ -66,16 +66,8 @@ func (h *authHandler) csrf(c *gin.Context) {
 }
 
 func (h *authHandler) loginPage(c *gin.Context) {
-	if token := sessionToken(c); token != "" {
-		if session, err := h.auth.Authenticate(c.Request.Context(), token); err == nil {
-			if session.User.MustChangePassword {
-				c.Redirect(http.StatusSeeOther, "/account/password")
-				return
-			}
-			redirectAfterLogin(c, session.User, c.Query("next"))
-			return
-		}
-		clearSessionCookie(c, h.secure)
+	if h.redirectSignedIn(c) {
+		return
 	}
 	notice, discordNotice := loginNotices(c.Query("notice"))
 	h.views.login(c, http.StatusOK, loginPageData{
@@ -85,6 +77,40 @@ func (h *authHandler) loginPage(c *gin.Context) {
 		SelfRegistration: h.selfRegistrationAvailable(c),
 		DiscordNotice:    discordNotice,
 	})
+}
+
+// passwordLoginPage is the alternate credential form. It is separate from
+// /login so Discord is the only primary action, while the same POST endpoint and
+// authentication service remain the single password path for HTML and JSON.
+func (h *authHandler) passwordLoginPage(c *gin.Context) {
+	if h.redirectSignedIn(c) {
+		return
+	}
+	h.views.loginPassword(c, http.StatusOK, loginPageData{
+		pageData: pageData{Title: "Sign in with password", CSRF: CSRF(c)},
+		Next:     safeNext(c.Query("next")),
+	})
+}
+
+// redirectSignedIn keeps the login pages from showing credentials to a visitor
+// who already has a valid session. It returns false after clearing a stale
+// cookie so the page can render normally.
+func (h *authHandler) redirectSignedIn(c *gin.Context) bool {
+	token := sessionToken(c)
+	if token == "" {
+		return false
+	}
+	session, err := h.auth.Authenticate(c.Request.Context(), token)
+	if err != nil {
+		clearSessionCookie(c, h.secure)
+		return false
+	}
+	if session.User.MustChangePassword {
+		c.Redirect(http.StatusSeeOther, "/account/password")
+		return true
+	}
+	redirectAfterLogin(c, session.User, c.Query("next"))
+	return true
 }
 
 // selfRegistrationAvailable asks the registration service whether the switch is
@@ -213,11 +239,9 @@ func (h *authHandler) loginFailure(c *gin.Context, req loginRequest, err error) 
 }
 
 func (h *authHandler) renderLoginError(c *gin.Context, status int, next, message string) {
-	h.views.login(c, status, loginPageData{
-		pageData:         pageData{Title: "Sign in", CSRF: CSRF(c), Error: message},
-		Next:             safeNext(next),
-		Discord:          h.discordSignInAvailable(c),
-		SelfRegistration: h.selfRegistrationAvailable(c),
+	h.views.loginPassword(c, status, loginPageData{
+		pageData: pageData{Title: "Sign in with password", CSRF: CSRF(c), Error: message},
+		Next:     safeNext(next),
 	})
 }
 

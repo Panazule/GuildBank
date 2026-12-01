@@ -89,6 +89,44 @@ func TestRaceAbbreviationTooltipAndAccountSpacing(t *testing.T) {
 	}
 }
 
+// TestDiscordPrimaryLoginPages pins the split login flow: Discord owns the
+// landing page, while the credential fields moved to their own page.
+func TestDiscordPrimaryLoginPages(t *testing.T) {
+	login := readEmbedded(t, "templates/login.html")
+	if strings.Contains(login, `action="/api/v1/auth/login"`) {
+		t.Fatal("the primary login page still contains the password form")
+	}
+	for _, want := range []string{
+		`class="link primary auth-primary"`, `href="/login/password`,
+		`href="/auth/discord`, "Discord is the preferred way to sign in",
+		`href="/register"`,
+	} {
+		if !strings.Contains(login, want) {
+			t.Fatalf("login.html is missing %q", want)
+		}
+	}
+
+	password := readEmbedded(t, "templates/login_password.html")
+	for _, want := range []string{
+		`action="/api/v1/auth/login"`, `name="UserName"`, `name="Password"`,
+		`name="next"`, `href="/login`,
+	} {
+		if !strings.Contains(password, want) {
+			t.Fatalf("login_password.html is missing %q", want)
+		}
+	}
+
+	css, err := Static.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	for _, want := range []string{".auth-primary", "width: 100%", ".auth-alternate", ".auth-divider"} {
+		if !strings.Contains(string(css), want) {
+			t.Fatalf("app.css is missing %q", want)
+		}
+	}
+}
+
 // TestUXRoundOneCSS pins the shared styles introduced by the review.
 func TestUXRoundOneCSS(t *testing.T) {
 	body, err := Static.ReadFile("static/app.css")

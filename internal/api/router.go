@@ -160,6 +160,7 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	public.Use(csrf.middleware())
 	public.GET("/api/v1/auth/csrf", authHandler.csrf)
 	public.GET("/login", authHandler.loginPage)
+	public.GET("/login/password", authHandler.passwordLoginPage)
 	public.POST("/api/v1/auth/login", authHandler.login)
 	// Discord sign-in is an alternative credential for an existing account. It
 	// never registers anyone; an unlinked Discord user is refused neutrally.

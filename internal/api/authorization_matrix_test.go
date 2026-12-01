@@ -27,6 +27,7 @@ var routeMatrix = map[string]routeClass{
 	// Bootstrap: CSRF tokens, login and the first-run wizard.
 	"GET /api/v1/auth/csrf":     classPublic,
 	"GET /login":                classPublic,
+	"GET /login/password":       classPublic,
 	"POST /api/v1/auth/login":   classPublic,
 	"GET /setup":                classPublic,
 	"POST /setup/admin":         classPublic,
