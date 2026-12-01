@@ -54,7 +54,8 @@ func TestEnqueueRequestDecisionCreatesOneRowAndQueuedAudit(t *testing.T) {
 		t.Fatalf("row state = %+v", row)
 	}
 	if !strings.Contains(row.MessageText, "3 of 5") ||
-		!strings.Contains(row.MessageText, "handled at raid") {
+		!strings.Contains(row.MessageText, "handled at raid") ||
+		!strings.Contains(row.MessageText, "Character:\nIcefear") {
 		t.Fatalf("message = %q", row.MessageText)
 	}
 	if row.DedupeKey != "request:7:approved" {
@@ -83,6 +84,46 @@ func TestEnqueueRequestDecisionCreatesOneRowAndQueuedAudit(t *testing.T) {
 	}
 }
 
+func TestRequestDecisionMessagesCarryTheCharacterSnapshot(t *testing.T) {
+	t.Run("approval", func(t *testing.T) {
+		clock := &notificationTestClock{at: notificationBaseTime}
+		store := newFakeNotificationStore()
+		svc := newNotificationTestService(store, newFakeNotificationIdentity(), &fakeBotScript{}, nil, clock)
+		svc.EnqueueRequestDecision(context.Background(), RequestDecisionNotification{
+			Request: testDecisionRequest(7), Approved: true, IssuedQuantity: 3,
+			OfficerNote: "handled at raid", Actor: testActor(), CorrelationID: "corr-7",
+		})
+		want := "Your request for:\n\n" +
+			"Cloak of Flames\n\n" +
+			"Character:\nIcefear\n\n" +
+			"Quantity:\n3 of 5\n\n" +
+			"has been approved and sent to your parcel.\n\n" +
+			"Officer Note:\nhandled at raid"
+		if got := store.rows[0].MessageText; got != want {
+			t.Fatalf("approval message = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("denial", func(t *testing.T) {
+		clock := &notificationTestClock{at: notificationBaseTime}
+		store := newFakeNotificationStore()
+		svc := newNotificationTestService(store, newFakeNotificationIdentity(), &fakeBotScript{}, nil, clock)
+		svc.EnqueueRequestDecision(context.Background(), RequestDecisionNotification{
+			Request: testDecisionRequest(7), Approved: false,
+			OfficerNote: "no stock", Actor: testActor(), CorrelationID: "corr-7",
+		})
+		want := "Your request for:\n\n" +
+			"Cloak of Flames\n\n" +
+			"Character:\nIcefear\n\n" +
+			"Quantity:\n5\n\n" +
+			"has been denied.\n\n" +
+			"Officer Note:\nno stock"
+		if got := store.rows[0].MessageText; got != want {
+			t.Fatalf("denial message = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestEnqueueDuplicateIsAnIdempotentSuccess(t *testing.T) {
 	clock := &notificationTestClock{at: notificationBaseTime}
 	store := newFakeNotificationStore()
@@ -100,7 +141,8 @@ func TestEnqueueDuplicateIsAnIdempotentSuccess(t *testing.T) {
 		t.Fatalf("audits = %d, want 1 (a duplicate writes no second event)", len(store.audits))
 	}
 	if store.rows[0].NotificationType != domain.NotificationRequestDenied ||
-		!strings.Contains(store.rows[0].MessageText, "no stock") {
+		!strings.Contains(store.rows[0].MessageText, "no stock") ||
+		!strings.Contains(store.rows[0].MessageText, "Character:\nIcefear") {
 		t.Fatalf("denial row = %+v", store.rows[0])
 	}
 }

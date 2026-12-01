@@ -129,11 +129,12 @@ func (s *NotificationService) EnqueueRequestDecision(ctx context.Context, in Req
 		eventAt = request.DecidedAt.UTC()
 	}
 	notificationType := domain.NotificationRequestDenied
-	text := domain.RenderDenialMessage(request.ItemName, request.RequestedQuantity, in.OfficerNote)
+	text := domain.RenderDenialMessage(request.ItemName, request.CharacterName,
+		request.RequestedQuantity, in.OfficerNote)
 	if in.Approved {
 		notificationType = domain.NotificationRequestApproved
-		text = domain.RenderApprovalMessage(request.ItemName, in.IssuedQuantity,
-			request.RequestedQuantity, in.OfficerNote)
+		text = domain.RenderApprovalMessage(request.ItemName, request.CharacterName,
+			in.IssuedQuantity, request.RequestedQuantity, in.OfficerNote)
 	}
 	n := domain.DiscordNotification{
 		NotificationType: notificationType,

@@ -116,7 +116,7 @@ Phase 1 keeps administration inside existing screens. The account-detail page ga
 
 | ID | Requirement |
 |---|---|
-| FR-1 | When a **member** request is approved, attempt to queue one DM to the requester's linked Discord identity containing the item name, the issued quantity and the officer note when present. The attempt is best effort; failing to persist it never fails, delays beyond one short write, or rolls back the approval. |
+| FR-1 | When a **member** request is approved, attempt to queue one DM to the requester's linked Discord identity containing the item name, the request character name, the issued quantity and the officer note when present. The attempt is best effort; failing to persist it never fails, delays beyond one short write, or rolls back the approval. |
 | FR-2 | When a **member** request is denied, attempt to queue one DM containing the item name, the requested quantity and the denial reason. The same best-effort rule applies. |
 | FR-3 | Permit an Officer or Administrator who can administer the target account to queue one free-text DM from the account-detail page. |
 | FR-4 | Never send a request DM for a public request, because no linked application account exists. |
@@ -844,6 +844,9 @@ Your request for:
 
 <Item Name>
 
+Character:
+<Request Character>
+
 Quantity:
 <Issued Quantity>
 
@@ -853,7 +856,7 @@ Officer Note:
 <Officer Note>
 ```
 
-For a short issue, the quantity line is `3 of 5`, matching the existing request-detail language. The officer note block is omitted when the approval note is empty. The approval's `DecisionNote` is used, not the requester's original note.
+For a short issue, the quantity line is `3 of 5`, matching the existing request-detail language. The officer note block is omitted when the approval note is empty. The approval's `DecisionNote` is used, not the requester's original note. The character block uses the request's stored character snapshot, so a member with several characters can tell which request this is; an empty snapshot omits the block.
 
 **Denial**
 
@@ -861,6 +864,9 @@ For a short issue, the quantity line is `3 of 5`, matching the existing request-
 Your request for:
 
 <Item Name>
+
+Character:
+<Request Character>
 
 Quantity:
 <Requested Quantity>
@@ -1468,7 +1474,7 @@ This section defines what “done” should mean when the design is implemented.
 | # | Criterion |
 |---|---|
 | AC-1 | With `DiscordNotificationsEnabled=false`, no notification row is created, no worker HTTP call is made, and every existing request/account flow behaves exactly as before. |
-| AC-2 | A member request approval with a successful enqueue creates exactly one `REQUEST_APPROVED` row with the correct rendered item, issued quantity and optional officer note. |
+| AC-2 | A member request approval with a successful enqueue creates exactly one `REQUEST_APPROVED` row with the correct rendered item, request character name, issued quantity and optional officer note. |
 | AC-3 | A short approval renders `3 of 5` and the actual issued quantity, never the requested quantity alone. |
 | AC-4 | A member request denial with a successful enqueue creates exactly one `REQUEST_DENIED` row with the requested quantity and the mandatory denial reason. |
 | AC-5 | A public request creates no notification row and shows the public-request explanation on the detail page. |

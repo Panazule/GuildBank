@@ -228,9 +228,12 @@ func NormalizeManualMessage(body string) (string, error) {
 }
 
 // RenderApprovalMessage builds the approval template from immutable request
-// snapshots. A short issue renders "<issued> of <requested>". The officer-note
-// block is omitted when the note is empty.
-func RenderApprovalMessage(itemName string, issued, requested uint32, officerNote string) string {
+// snapshots. The request's character snapshot follows the item so a member with
+// several characters can tell which of their requests this is. A short issue
+// renders "<issued> of <requested>". The officer-note block is omitted when the
+// note is empty; an empty character snapshot omits the character block rather
+// than printing a dangling label.
+func RenderApprovalMessage(itemName, characterName string, issued, requested uint32, officerNote string) string {
 	quantity := strconv.FormatUint(uint64(issued), 10)
 	if issued < requested {
 		quantity += " of " + strconv.FormatUint(uint64(requested), 10)
@@ -238,6 +241,10 @@ func RenderApprovalMessage(itemName string, issued, requested uint32, officerNot
 	var b strings.Builder
 	b.WriteString("Your request for:\n\n")
 	b.WriteString(strings.TrimSpace(itemName))
+	if character := strings.TrimSpace(characterName); character != "" {
+		b.WriteString("\n\nCharacter:\n")
+		b.WriteString(character)
+	}
 	b.WriteString("\n\nQuantity:\n")
 	b.WriteString(quantity)
 	b.WriteString("\n\nhas been approved and sent to your parcel.")
@@ -248,12 +255,17 @@ func RenderApprovalMessage(itemName string, issued, requested uint32, officerNot
 	return b.String()
 }
 
-// RenderDenialMessage builds the denial template. The denial reason is mandatory,
+// RenderDenialMessage builds the denial template. The request's character
+// snapshot follows the item, as in the approval. The denial reason is mandatory,
 // so the officer-note block is always present.
-func RenderDenialMessage(itemName string, requested uint32, reason string) string {
+func RenderDenialMessage(itemName, characterName string, requested uint32, reason string) string {
 	var b strings.Builder
 	b.WriteString("Your request for:\n\n")
 	b.WriteString(strings.TrimSpace(itemName))
+	if character := strings.TrimSpace(characterName); character != "" {
+		b.WriteString("\n\nCharacter:\n")
+		b.WriteString(character)
+	}
 	b.WriteString("\n\nQuantity:\n")
 	b.WriteString(strconv.FormatUint(uint64(requested), 10))
 	b.WriteString("\n\nhas been denied.\n\nOfficer Note:\n")

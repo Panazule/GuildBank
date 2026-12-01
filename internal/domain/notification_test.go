@@ -7,9 +7,10 @@ import (
 )
 
 func TestRenderApprovalMessage(t *testing.T) {
-	full := RenderApprovalMessage("Cloak of Flames", 5, 5, "handled at raid")
+	full := RenderApprovalMessage("Cloak of Flames", "Icefear", 5, 5, "handled at raid")
 	for _, want := range []string{
 		"Your request for:\n\nCloak of Flames",
+		"Character:\nIcefear",
 		"Quantity:\n5",
 		"has been approved and sent to your parcel.",
 		"Officer Note:\nhandled at raid",
@@ -21,24 +22,44 @@ func TestRenderApprovalMessage(t *testing.T) {
 	if strings.Contains(full, "5 of 5") {
 		t.Fatalf("a covered approval must not render a of b: %s", full)
 	}
+	// The character block follows the item and precedes the quantity, so the
+	// member reads which character before the amount.
+	if strings.Index(full, "Character:\nIcefear") > strings.Index(full, "Quantity:") {
+		t.Fatalf("character rendered after the quantity:\n%s", full)
+	}
 
-	short := RenderApprovalMessage("Cloak of Flames", 3, 5, "")
+	short := RenderApprovalMessage("Cloak of Flames", "Icefear", 3, 5, "")
 	if !strings.Contains(short, "Quantity:\n3 of 5") {
 		t.Fatalf("short issue did not render 3 of 5:\n%s", short)
 	}
 	if strings.Contains(short, "Officer Note") {
 		t.Fatalf("empty note rendered an Officer Note block:\n%s", short)
 	}
+
+	// An empty character snapshot omits the block instead of printing a label
+	// with no value. Member requests always carry a validated snapshot, so this
+	// is defensive only.
+	if blank := RenderApprovalMessage("Cloak of Flames", "   ", 1, 1, ""); strings.Contains(blank, "Character:") {
+		t.Fatalf("an empty character snapshot rendered a Character block:\n%s", blank)
+	}
 }
 
 func TestRenderDenialMessageAlwaysCarriesTheReason(t *testing.T) {
-	text := RenderDenialMessage("Cloak of Flames", 4, "no stock this lockout")
+	text := RenderDenialMessage("Cloak of Flames", "Icefear", 4, "no stock this lockout")
 	for _, want := range []string{
+		"Your request for:\n\nCloak of Flames",
+		"Character:\nIcefear",
 		"Quantity:\n4", "has been denied.", "Officer Note:\nno stock this lockout",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("denial message missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Index(text, "Character:\nIcefear") > strings.Index(text, "Quantity:") {
+		t.Fatalf("character rendered after the quantity:\n%s", text)
+	}
+	if blank := RenderDenialMessage("Cloak of Flames", "", 4, "no stock"); strings.Contains(blank, "Character:") {
+		t.Fatalf("an empty character snapshot rendered a Character block:\n%s", blank)
 	}
 }
 
