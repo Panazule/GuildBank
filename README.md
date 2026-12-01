@@ -141,6 +141,64 @@ other account actions. A passwordless account is refused because Discord is its
 only way to sign in; reset a password first. Administrators cannot link,
 replace or reassign a Discord identity on another account.
 
+### Discord notifications (DN-001 Phase 1)
+
+The guild bank can DM a member when their request is approved or denied, and an
+Officer can send a one-off message from the account page. This is a separate
+bot application from Discord sign-in; nothing is enabled until an Administrator
+supplies the bot credentials.
+
+Setup:
+
+1. Create a **separate Discord application** and add a bot user.
+2. Copy the application ID and the bot token.
+3. Invite the bot to the guild with `scope=bot&permissions=0` (the invite link is
+   shown on `/admin/settings`).
+4. In `/admin/settings`, set `DiscordBotClientId`, `DiscordBotToken` and the
+   existing `DiscordGuildId`, enable **Discord notifications**, then use
+   **Check bot**. `Check bot` calls only `GET /users/@me` and
+   `GET /guilds/{guildId}`; it never sends a message.
+
+Behaviour:
+
+- Approving or denying a **member** request commits the movement, request state
+  and `REQUEST_COMPLETED`/`REQUEST_DENIED` audit row first. The DM intent is then
+  written best-effort in its own transaction. A failed enqueue is logged and
+  audited as `NOTIFICATION_ENQUEUE_FAILED` when the audit table accepts it, and
+  it never blocks, delays or reverses the decision.
+- Delivery is at-least-once: a crash between Discord accepting the message and
+  `SentAt` being written can duplicate one DM. There is no exactly-once claim.
+- A notification is sent only if the recipient was linked at `EventAt` (the
+  request's decision time). An unlinked, relinked-later or disabled account is
+  skipped, never messaged.
+- Transient Discord failures retry six times over a bounded ladder; a terminal
+  failure or a 24-hour expiry is visible on the request or account page, where
+  an officer can retry a failed notification before it expires.
+- The manual message form queues; it does not claim delivery. A manual insert
+  failure is a bounded form error and nothing is sent, because that message is
+  the whole operation.
+- No DM is sent for a public request: `ContactDiscord` is an unverified handle,
+  not a Discord snowflake.
+
+Operations and troubleshooting:
+
+| Symptom | Likely cause | Remedy |
+|---|---|---|
+| Manual form hidden | Notifications disabled or bot config incomplete | Complete Settings; the readiness predicate needs the switch, client ID, token and guild ID |
+| Settings shows "Paused" | The bot token was rejected (`401`) | Paste a fresh token; queued rows stay `Pending` and no attempts were consumed |
+| `Failed: recipient_unreachable` | User blocked the bot/closed DMs, or the bot left the guild | Re-invite the bot or ask the user to allow DMs; requeue if still appropriate |
+| Rows stay `Pending` | Notifications off, configuration incomplete, or the worker paused | Check the Settings status block and the process log |
+| Completed request with no notification row | The post-commit enqueue failed | Check the log and the request page. Nothing is retried automatically; send a manual message if the member must be told |
+| Duplicate DM after a restart | Crash between Discord acceptance and `SentAt` | Documented at-least-once behaviour |
+
+Backup and restore: the queue lives in MariaDB beside `InventoryRequest` and
+`Audit` and is included in the existing guild-store dump. Discord identities stay
+in SQLite (`/config/guildbank.db`). Restore both as a pair. A restored queue may
+deliver notifications queued before the backup; expiry limits this, and `Pending`
+rows can be purged after a restore if that is unacceptable. Terminal rows are
+purged automatically after 90 days; audit metadata is retained under the normal
+audit policy.
+
 ## Endpoints
 
 | Method | Path | Behaviour |
@@ -182,6 +240,9 @@ replace or reassign a Discord identity on another account.
 | POST | `/admin/users/:id/withdraw-approval`, `/api/v1/users/:id/withdraw-approval` | Return an approved account to pending; every session is revoked |
 | POST | `/admin/users/:id/discord/unlink` | HTML form adapter for the administrative Discord unlink; blocked for a passwordless account or an out-of-reach target |
 | DELETE | `/api/v1/users/:id/discord` | Unlink Discord from another account through the JSON API; same rank ceiling and `409 password_required` rule |
+| POST | `/admin/users/:id/discord/message` | Queue one manual Discord DM to a linked, in-reach account; CSRF; `422` bounds, `409` form expiry, `429` actor limit, `503` bounded enqueue failure |
+| POST | `/admin/notifications/:id/retry` | Requeue one `Failed` notification before its expiry; CSRF; follows the subject screen's authority |
+| POST | `/admin/settings/discord/check` | Administrator read-only bot check (`GET /users/@me`, `GET /guilds/{guildId}`); never sends a message |
 | POST | `/account/discord/unlink` | HTML form adapter that unlinks Discord |
 | GET | `/api/v1/me/discord` | The account's linked Discord identity (`linked`, name, date) |
 | DELETE | `/api/v1/me/discord` | Unlink Discord from the signed-in account; `409 password_required` while the account has no password |

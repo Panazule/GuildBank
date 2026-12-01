@@ -224,6 +224,11 @@ Seed rows (idempotent `INSERT ... ON CONFLICT(SettingKey) DO NOTHING`):
 | `OpenDkpEnabled` | `false` | boolean | no | `true`/`false`; suggestions off by default and never restrict manual names |
 | `OpenDkpRosterUrl` | `https://api.opendkp.com/clients/aeternus/characters` | url | no | HTTPS only, host required, no credentials or fragment; blank disables refresh |
 | `OpenDkpRosterRefreshHours` | `24` | integer | no | `1–168` hours; lazy background refresh interval |
+| `DiscordNotificationsEnabled` | `false` | boolean | no | `true`/`false`; master switch. Seeded by `0007_discord_notification_settings.sql` |
+| `DiscordBotClientId` | *(empty)* | string | no | 15–25 digits (bot application ID); used for the invite URL. Seeded empty |
+| `DiscordBotToken` | *(empty)* | secret | **yes** | 1–200 bytes; blank keeps the stored value. Seeded empty |
+
+**Discord notification settings (DN-001).** The three keys are seeded by the additive SQLite migration `0007_discord_notification_settings.sql`, following the `0006` pattern; the settings page also renders definitions without a stored row. Readiness is a derived predicate — `DiscordNotificationsEnabled && DiscordBotClientId != "" && DiscordBotToken != "" && DiscordGuildId != ""` — and it is the single gate for enqueue, worker claims, the manual form and the settings status display. Settings are saved per field, so an Administrator may enable the switch before the bot credentials exist; the feature is simply not ready and nothing is enqueued. Retention is a compile-time constant (90 days), deliberately not a setting.
 
 **Discord linking and sign-in settings (P3 Phases B–C).** Linking is off until an Administrator enables it and supplies all four values; an incomplete configuration renders as "not available" rather than failing requests. The client secret follows the same blank-means-keep rule as `MariaDbPassword`, so the settings form never round-trips it. `PublicBaseUrl` is deliberately origin-only because both callback paths are fixed (`/account/discord/callback` for linking and `/auth/discord/callback` for sign-in) and both are registered in the Discord developer portal. Discord sign-in is an alternative credential for an existing, already-linked account: it creates no user, and an unlinked Discord identity is refused without touching any row.
 
@@ -289,7 +294,7 @@ Drain policy: on startup and after each settings/user write, insert pending payl
 
 ### 3.5 SQLite schema version
 
-Use `PRAGMA user_version` for forward-only migrations (IC-05). The current schema version is `6` (`0006_opendkp_roster.sql`), which is additive over `0005_password_capability.sql`. Each migration increments it once. Startup refuses to run when the file version is newer than the binary. Setup mode exists only while the `Users` table contains no administrator (D-02); file presence and `SetupComplete` are not gates, and `SetupComplete` remains a cache/telemetry flag. If `Users` is missing or unreadable, startup fails closed with a recovery instruction rather than offering setup, because an absent table is a corruption/upgrade fault, not a first run (DC-24).
+Use `PRAGMA user_version` for forward-only migrations (IC-05). The current schema version is `7` (`0007_discord_notification_settings.sql`), which is additive over `0006_opendkp_roster.sql`. Each migration increments it once. Startup refuses to run when the file version is newer than the binary. Setup mode exists only while the `Users` table contains no administrator (D-02); file presence and `SetupComplete` are not gates, and `SetupComplete` remains a cache/telemetry flag. If `Users` is missing or unreadable, startup fails closed with a recovery instruction rather than offering setup, because an absent table is a corruption/upgrade fault, not a first run (DC-24).
 
 ---
 
@@ -599,6 +604,64 @@ ALTER TABLE InventoryMovement
 - The self-FK is `RESTRICT` like `fk_movement_item`: the ledger is append-only, so a referenced `ISSUE` row is never deleted.
 - `RelatedItemID` keeps its original meaning (the lot row); it is not reused for movement attribution.
 - The file name is part of the contract: the runner records the file name without `.sql` as `schema_migrations.Version VARCHAR(32)`, so names must be 32 characters or fewer. See section 8.
+
+### 4.7 `DiscordNotification` **DISCORD NOTIFICATIONS PHASE 1 (0010)**
+
+The MariaDB notification queue introduced by `0010_discord_notification.sql`
+(`Docs/DiscordNotificationsDesign.md` Revision 3). One row is one notification
+intent plus its delivery state. The table is additive: no existing table is
+changed and no row is backfilled.
+
+```sql
+CREATE TABLE IF NOT EXISTS DiscordNotification (
+    NotificationID     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    NotificationType   VARCHAR(32) NOT NULL,               -- REQUEST_APPROVED|REQUEST_DENIED|MANUAL_MESSAGE
+    RecipientUserID    BIGINT NOT NULL,                    -- SQLite Users.UserID snapshot; no cross-store FK
+    SubjectType        VARCHAR(32) NOT NULL,               -- InventoryRequest|Users
+    SubjectID          VARCHAR(64) NOT NULL,               -- polymorphic reference; no physical FK
+    DedupeKey          VARCHAR(128) NOT NULL,
+    MessageText        TEXT NOT NULL,                      -- rendered once; never re-rendered
+    Status             ENUM('Pending','Sending','Sent','Failed','Skipped','Expired') NOT NULL DEFAULT 'Pending',
+    AttemptCount       INT UNSIGNED NOT NULL DEFAULT 0,
+    NextAttemptAt      DATETIME(6) NOT NULL,
+    ExpiresAt          DATETIME(6) NOT NULL,               -- CreatedAt + 24 hours
+    LastAttemptAt      DATETIME(6) NULL,
+    LastErrorCode      VARCHAR(64) NULL,                   -- closed code set; never provider text
+    LastHTTPStatus     SMALLINT UNSIGNED NULL,
+    SentAt             DATETIME(6) NULL,
+    DiscordUserID      VARCHAR(25) NULL,                   -- evidence of the identity actually used
+    DiscordChannelID   VARCHAR(25) NULL,
+    DiscordMessageID   VARCHAR(25) NULL,
+    CorrelationID      CHAR(36) NULL,
+    CreatedByUserID    INT NULL,
+    CreatedByName      VARCHAR(64) NOT NULL,
+    EventAt            DATETIME(6) NOT NULL,               -- request DecidedAt / manual submission time
+    CreatedAt          DATETIME(6) NOT NULL,               -- enqueue time
+    PRIMARY KEY (NotificationID),
+    UNIQUE KEY uq_notification_dedupe (DedupeKey),
+    KEY ix_notification_due (Status, NextAttemptAt, NotificationID),
+    KEY ix_notification_recipient (RecipientUserID, CreatedAt),
+    KEY ix_notification_subject (SubjectType, SubjectID, CreatedAt),
+    KEY ix_notification_status_created (Status, CreatedAt),
+    CONSTRAINT ck_notification_type CHECK (NotificationType IN
+        ('REQUEST_APPROVED','REQUEST_DENIED','MANUAL_MESSAGE')),
+    CONSTRAINT ck_notification_subject CHECK (SubjectType IN ('InventoryRequest','Users')),
+    CONSTRAINT ck_notification_message CHECK (CHAR_LENGTH(MessageText) BETWEEN 1 AND 2000),
+    CONSTRAINT ck_notification_attempts CHECK (AttemptCount >= 0),
+    CONSTRAINT ck_notification_sent CHECK (
+        Status <> 'Sent' OR (SentAt IS NOT NULL AND DiscordMessageID IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+```
+
+**Notes**
+- The decision transaction is authoritative and contains the movement, the request state and the `REQUEST_COMPLETED` / `REQUEST_DENIED` audit row. The intent is written afterwards in its own short transaction; a failure there is logged, audited best-effort as `NOTIFICATION_ENQUEUE_FAILED`, and never blocks or reverses the decision.
+- `DedupeKey` is unique, so a retried handler, a replayed approval or a double-submitted manual form cannot create a second intent. `request:{id}:approved`, `request:{id}:denied` and `manual:{actorID}:{targetID}:{nonce}`.
+- `EventAt` is the authoritative event time used by the event-time link rule (`DiscordLinkedAt <= EventAt`); `CreatedAt` is enqueue time and is never used for that rule.
+- `MessageText` is bounded by the CHECK and by application validation (manual body 1–1500 runes, assembled message under Discord's 2000-character limit). It is never copied into audit.
+- `Status = 'Sent'` requires `SentAt` and `DiscordMessageID`; the check is the same invariant the worker writes.
+- The worker claims one due row with `SELECT ... WHERE Status='Pending' AND NextAttemptAt <= ? AND ExpiresAt > ? ORDER BY NextAttemptAt, NotificationID LIMIT 1 FOR UPDATE SKIP LOCKED`, commits `Sending`, and only then calls Discord. There is no lease; startup resets leftover `Sending` rows to `Pending`.
+- Terminal rows are purged after a 90-day code constant, in bounded batches of 500. `Pending` and `Sending` rows are never purged.
+- The application user needs table-level `SELECT, INSERT, UPDATE, DELETE`; `DELETE` is used only by the purge.
 
 ---
 

@@ -38,6 +38,40 @@
     </dl>
     <p><a class="link" href="{{.LotDetailURL}}">Open the inventory record</a> · <a class="link" href="{{.LotHistoryURL}}">Movement history</a></p>
 
+    <h2>Discord notification</h2>
+    {{if .Notification.Unavailable}}
+      <p class="muted">Notification status is temporarily unavailable.</p>
+    {{else if .Notification.Public}}
+      <p class="muted">No Discord notification: a public request has no linked account.</p>
+    {{else if .Notification.Pending}}
+      {{if .Notification.PendingReady}}
+        <p class="muted">A Discord notification will be queued when this request is decided. Delivery depends on the member's Discord link at that time.</p>
+      {{else}}
+        <p class="muted">Discord notifications are not configured, so no notification will be sent.</p>
+      {{end}}
+    {{else if .Notification.HasRow}}
+      <dl class="detail-list">
+        <div><dt>Status</dt><dd><span class="status-badge">{{.Notification.Row.Status}}</span></dd></div>
+        <div><dt>Type</dt><dd>{{.Notification.Row.Type}}</dd></div>
+        <div><dt>Event</dt><dd>{{.Notification.Row.When}}</dd></div>
+        <div><dt>Attempts</dt><dd>{{.Notification.Row.Attempts}}</dd></div>
+        {{if .Notification.Row.Detail}}<div><dt>Detail</dt><dd>{{.Notification.Row.Detail}}</dd></div>{{end}}
+      </dl>
+      {{if .Notification.Row.CanRetry}}
+      <form method="post" action="{{.Notification.Row.RetryAction}}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit" class="secondary">Retry delivery</button>
+      </form>
+      {{end}}
+    {{else if .Notification.EnqueueFailed}}
+      <div class="alert alert-warn" role="status">
+        A Discord notification could not be queued for this decision. The decision itself is unaffected.
+        To reach the member, send a manual message from the account page.
+      </div>
+    {{else}}
+      <p class="muted">No Discord notification was created for this decision.</p>
+    {{end}}
+
     {{if .CanDecide}}
       {{if .ShortStock}}
         <div class="alert alert-warn" role="status">

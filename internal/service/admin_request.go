@@ -199,6 +199,11 @@ func (s *AdminInventoryService) approveRequestAttempt(ctx context.Context, in do
 		return domain.InventoryRequest{}, err
 	}
 	committed = true
+	// The decision is authoritative from here. The notification intent is a
+	// best-effort post-commit write in its own transaction; it cannot fail this
+	// call or roll anything back (design Revision 3).
+	s.enqueueDecisionNotification(ctx, request, true, issued, in.Note, in.Actor,
+		in.CorrelationID, in.SourceIP, movement.OccurredAt)
 	return s.store.GetRequest(ctx, request.RequestID)
 }
 
@@ -349,6 +354,10 @@ func (s *AdminInventoryService) denyRequestAttempt(ctx context.Context,
 		return domain.InventoryRequest{}, err
 	}
 	committed = true
+	// As with approval, the denial is already durable. The notification attempt
+	// is best effort and never changes this outcome.
+	s.enqueueDecisionNotification(ctx, request, false, 0, reason, in.Actor,
+		in.CorrelationID, in.SourceIP, decidedAt)
 	return s.store.GetRequest(ctx, request.RequestID)
 }
 

@@ -157,6 +157,17 @@ func Run(ctx context.Context, opts Options) error {
 	opendkpClient := opendkp.NewClient(nil, opts.Version)
 	rosterService := service.NewRosterService(ctx, settingsService, appStore, opendkpClient, logger)
 
+	// Discord notifications (DN-001). The queue is MariaDB, identities stay in
+	// SQLite, and the worker is one goroutine in this process. A missing guild
+	// store leaves the service unavailable rather than blocking startup.
+	var notificationStore service.NotificationStore
+	if guildStore != nil {
+		notificationStore = guildStore
+	}
+	botClient := discord.NewBotClient(nil)
+	notificationService := service.NewNotificationService(settingsService, notificationStore,
+		appStore, botClient, auditSink, logger)
+
 	var importService *service.ImportService
 	var inventoryService *service.InventoryService
 	var adminService *service.AdminInventoryService
@@ -174,6 +185,9 @@ func Run(ctx context.Context, opts Options) error {
 		adminService = service.NewAdminInventoryService(nil, settingsService, nil, nil, time.Now, logger)
 		requestService = service.NewRequestService(nil, characterService, time.Now, logger)
 	}
+	// The decision path calls this after its own commit; a nil service leaves the
+	// path exactly as it was before notifications existed.
+	adminService.AttachNotifications(notificationService)
 
 	purgeCtx, stopPurge := context.WithCancel(ctx)
 	defer stopPurge()
@@ -214,6 +228,7 @@ func Run(ctx context.Context, opts Options) error {
 		Discord:        discordService,
 		Registration:   registrationService,
 		Roster:         rosterService,
+		Notifications:  notificationService,
 		Version:        opts.Version,
 		TrustedProxies: cfg.TrustedProxies,
 		SecureCookies:  cfg.SecureCookies,
@@ -249,6 +264,9 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		serveErr <- err
 	}()
+	// One worker goroutine, sharing the process context so the existing
+	// ten-second shutdown cancels it. A queued row remains durable.
+	go notificationService.Run(ctx)
 
 	var supervisorFailure error
 	select {

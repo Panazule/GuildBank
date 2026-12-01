@@ -151,6 +151,8 @@ var routeMatrix = map[string]routeClass{
 	"POST /api/v1/settings": classAdmin,
 	// Manual OpenDKP roster refresh: a cache operation, still Administrator-only.
 	"POST /admin/settings/opendkp/refresh": classAdmin,
+	// The read-only Discord bot check is configuration diagnostics.
+	"POST /admin/settings/discord/check": classAdmin,
 
 	// Officer: account administration. The service applies a rank ceiling so an
 	// Officer cannot create, promote or modify an Administrator; Settings stays
@@ -179,6 +181,11 @@ var routeMatrix = map[string]routeClass{
 	// visibility/removal only and still applies the service's rank ceiling.
 	"POST /admin/users/:id/discord/unlink": classOfficer,
 	"DELETE /api/v1/users/:id/discord":     classOfficer,
+
+	// Discord notifications: the manual DM and the retry form are Officer work
+	// and re-check the subject screen's authority inside the service.
+	"POST /admin/users/:id/discord/message": classOfficer,
+	"POST /admin/notifications/:id/retry":   classOfficer,
 
 	// Administrators may remove a character name from any account (D4).
 	"POST /admin/users/:id/characters/:characterID/delete": classAdmin,

@@ -32,6 +32,10 @@ type harness struct {
 	store      *sqlite.Store
 	router     *gin.Engine
 	discordAPI *fakeDiscordAPI
+	// notifications is the in-memory queue behind the notification service, so
+	// a test can seed delivery states or force an enqueue failure.
+	notifications *testNotificationStore
+	bot           *testBotClient
 }
 
 // fakeDiscordAPI stands in for the Discord provider so the linking flow is
@@ -105,6 +109,10 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	registrationSvc := service.NewRegistrationService(settings, discordAPI, store, nil,
 		slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	notificationStore := newTestNotificationStore()
+	testBot := &testBotClient{}
+	notificationSvc := service.NewNotificationService(settings, notificationStore, store, testBot, nil,
+		slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	var rosterSvc *service.RosterService
 	if rosterStore != nil || rosterFetcher != nil {
 		storeForRoster := rosterStore
@@ -127,6 +135,7 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		Discord:       discordSvc,
 		Registration:  registrationSvc,
 		Roster:        rosterSvc,
+		Notifications: notificationSvc,
 		Imports:       service.NewImportService(nil, nil, settings, nil, nil),
 		Inventory:     service.NewInventoryService(nil, settings, nil, nil),
 		Version:       "test",
@@ -149,7 +158,7 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		_ = store.Close()
 	})
 	return &harness{t: t, server: server, client: client, store: store, router: router,
-		discordAPI: discordAPI}
+		discordAPI: discordAPI, notifications: notificationStore, bot: testBot}
 }
 
 func (h *harness) request(method, path, csrf string, body []byte, accept string) (*http.Response, []byte) {

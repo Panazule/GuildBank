@@ -39,6 +39,7 @@ type Deps struct {
 	Discord        *service.DiscordService
 	Registration   *service.RegistrationService
 	Roster         *service.RosterService
+	Notifications  *service.NotificationService
 	Version        string
 	TrustedProxies []string
 	StartTime      time.Time
@@ -89,6 +90,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 		// roster behaves exactly as "disabled" rather than panicking.
 		deps.Roster = service.NewRosterService(nil, nil, nil, nil, deps.Logger)
 	}
+	if deps.Notifications == nil {
+		// Notifications are optional. A nil dependency pair keeps every route
+		// answering "not configured" instead of panicking.
+		deps.Notifications = service.NewNotificationService(nil, nil, nil, nil, nil, deps.Logger)
+	}
 	if deps.StartTime.IsZero() {
 		deps.StartTime = time.Now()
 	}
@@ -134,15 +140,16 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 		views: viewSet, logger: deps.Logger, secure: deps.SecureCookies, csrfMgr: csrf}
 	setupHandler := &setupHandler{setup: deps.Setup, auth: authHandler, views: viewSet, logger: deps.Logger}
 	settingsHandler := &settingsHandler{settings: deps.Settings, roster: deps.Roster,
-		views: viewSet, logger: deps.Logger}
+		notifications: deps.Notifications, views: viewSet, logger: deps.Logger}
 	importHandler := &importsHandler{imports: deps.Imports, views: viewSet, logger: deps.Logger}
 	inventoryHandler := &inventoryHandler{inventory: deps.Inventory, requests: deps.Requests,
 		auth: deps.Auth, views: viewSet, logger: deps.Logger}
 	requestsHandler := &requestHandler{requests: deps.Requests, views: viewSet, logger: deps.Logger}
 	adminHandler := &adminInventoryHandler{admin: deps.Admin, views: viewSet, logger: deps.Logger}
-	adminRequestsHandler := &adminRequestHandler{admin: deps.Admin, views: viewSet, logger: deps.Logger}
-	usersHandler := &usersHandler{users: deps.Users, characters: deps.Characters, discord: deps.Discord,
+	adminRequestsHandler := &adminRequestHandler{admin: deps.Admin, notifications: deps.Notifications,
 		views: viewSet, logger: deps.Logger}
+	usersHandler := &usersHandler{users: deps.Users, characters: deps.Characters, discord: deps.Discord,
+		notifications: deps.Notifications, views: viewSet, logger: deps.Logger}
 	profileHandler := &profileHandler{characters: deps.Characters, discord: deps.Discord,
 		roster: deps.Roster, views: viewSet, logger: deps.Logger}
 	rosterHandler := &rosterPageHandler{roster: deps.Roster, views: viewSet, logger: deps.Logger}
@@ -318,6 +325,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	// Administrative Discord unlink is visibility and unlinking only. Linking,
 	// replacement and reassignment remain self-service and are not exposed here.
 	officer.POST("/admin/users/:id/discord/unlink", usersHandler.unlinkDiscordForm)
+	// The manual DM is the only Phase 1 write that is itself the operation, so
+	// its insert failure is a bounded form error (design §4.6). Retry follows the
+	// subject screen's authority; both are CSRF-protected form posts.
+	officer.POST("/admin/users/:id/discord/message", usersHandler.discordMessageForm)
+	officer.POST("/admin/notifications/:id/retry", usersHandler.retryNotificationForm)
 	officer.GET("/api/v1/users", usersHandler.list)
 	officer.POST("/api/v1/users", usersHandler.create)
 	officer.PUT("/api/v1/users/:id", usersHandler.update)
@@ -342,6 +354,9 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	// The OpenDKP roster is a cache, so a manual refresh is a POST with a CSRF
 	// token that writes no audit row.
 	admin.POST("/admin/settings/opendkp/refresh", settingsHandler.refreshRoster)
+	// Check bot validates the token and guild membership read-only. It never
+	// sends a message and writes no audit row.
+	admin.POST("/admin/settings/discord/check", settingsHandler.checkBot)
 
 	// Administrators may remove a character name from any account but cannot
 	// move it to another account (owner decision D4).

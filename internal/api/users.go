@@ -18,11 +18,12 @@ import (
 // account owner's own password change. Every route is classified in
 // authorization_matrix_test.go.
 type usersHandler struct {
-	users      *service.UserAdminService
-	characters *service.CharacterService
-	discord    *service.DiscordService
-	views      *views
-	logger     *slog.Logger
+	users         *service.UserAdminService
+	characters    *service.CharacterService
+	discord       *service.DiscordService
+	notifications *service.NotificationService
+	views         *views
+	logger        *slog.Logger
 }
 
 type userResponse struct {
@@ -442,6 +443,21 @@ func (h *usersHandler) loadCharacters(c *gin.Context, userID int64) ([]character
 
 func (h *usersHandler) renderDetail(c *gin.Context, status int, user domain.User,
 	enabledAdmins int, characters []characterView, message string, fields map[string]string) {
+	h.renderDetailForm(c, status, user, enabledAdmins, characters, message, fields,
+		adminDiscordMessageForm{})
+}
+
+// adminDiscordMessageForm carries the re-posted manual-message form so a failure
+// re-renders with the text preserved and a bounded error.
+type adminDiscordMessageForm struct {
+	Message string
+	Nonce   string
+	Error   string
+}
+
+func (h *usersHandler) renderDetailForm(c *gin.Context, status int, user domain.User,
+	enabledAdmins int, characters []characterView, message string, fields map[string]string,
+	discordForm adminDiscordMessageForm) {
 	actorID := int64(0)
 	actorRole := domain.RoleMember
 	if session, ok := CurrentSession(c); ok {
@@ -449,7 +465,7 @@ func (h *usersHandler) renderDetail(c *gin.Context, status int, user domain.User
 		actorRole = session.User.Role()
 	}
 	row := userRowViewOf(user, actorID, actorRole, enabledAdmins)
-	discord := h.discordAdminSection(c, user, row.OutOfReach)
+	discord := h.discordAdminSection(c, user, row.OutOfReach, discordForm)
 	row.DiscordUserName = discord.UserName
 	data := userDetailPageData{
 		pageData: pageData{
@@ -718,8 +734,10 @@ func (h *usersHandler) respondApproval(c *gin.Context, approve bool) {
 // page. The section is independent of whether Discord OAuth is currently
 // enabled: an administrator can still see and remove an existing association.
 // A read failure is logged and shown as unknown rather than falsely reported as
-// "Not Linked".
-func (h *usersHandler) discordAdminSection(c *gin.Context, user domain.User, outOfReach bool) adminDiscordView {
+// "Not Linked". The notification history is best effort: a queue read failure
+// leaves the identity and account controls untouched.
+func (h *usersHandler) discordAdminSection(c *gin.Context, user domain.User,
+	outOfReach bool, form adminDiscordMessageForm) adminDiscordView {
 	identity, err := h.discord.Identity(c.Request.Context(), user.ID)
 	if err != nil {
 		h.logger.Error("discord identity read failed for admin account page",
@@ -727,7 +745,15 @@ func (h *usersHandler) discordAdminSection(c *gin.Context, user domain.User, out
 		return adminDiscordView{}
 	}
 	section := adminDiscordView{Readable: true, Linked: identity.Linked()}
+	section.Nonce = form.Nonce
+	if section.Nonce == "" {
+		section.Nonce = service.NewManualMessageNonce()
+	}
+	section.MessageValue = form.Message
+	section.MessageError = form.Error
+	section.MessageAction = "/admin/users/" + strconv.FormatInt(user.ID, 10) + "/discord/message"
 	if !section.Linked {
+		h.notificationSection(c, &section, user, outOfReach)
 		return section
 	}
 	section.UserName = identity.DiscordUserName
@@ -744,7 +770,59 @@ func (h *usersHandler) discordAdminSection(c *gin.Context, user domain.User, out
 	default:
 		section.CanUnlink = true
 	}
+
+	h.notificationSection(c, &section, user, outOfReach)
 	return section
+}
+
+// notificationSection fills the manual-message availability and the recent
+// history. Every read is bounded and best effort.
+func (h *usersHandler) notificationSection(c *gin.Context, section *adminDiscordView,
+	user domain.User, outOfReach bool) {
+	ctx := c.Request.Context()
+	if h.notifications != nil {
+		section.NotificationPaused, section.NotificationPauseReason = h.notifications.WorkerPaused()
+	}
+	ready := false
+	if h.notifications != nil {
+		cfg, cfgErr := h.notifications.Config(ctx)
+		if cfgErr == nil && cfg.Ready() && h.notifications.Configured() {
+			ready = true
+		}
+	}
+	switch {
+	case !section.Linked:
+		// The recent history still renders; there is no message form.
+	case outOfReach:
+		// The page already explains the rank ceiling; no form and no message.
+	case !ready:
+		section.MessageBlockedReason = "Discord notifications are not configured. An Administrator can enable them in Settings."
+	case section.NotificationPaused:
+		section.MessageBlockedReason = "Discord delivery is paused: the bot token was rejected. An Administrator can replace it in Settings."
+	case section.Nonce == "":
+		section.MessageBlockedReason = "The message form could not be prepared. Reload the page."
+	default:
+		section.CanMessage = true
+	}
+	section.Recent = []notificationRowView{}
+	if h.notifications == nil {
+		return
+	}
+	rows, err := h.notifications.RecentForAccount(ctx, user.ID)
+	if err != nil {
+		section.RecentAvailable = false
+		return
+	}
+	section.RecentAvailable = true
+	for _, row := range rows {
+		view := notificationRowViewOf(row)
+		if outOfReach {
+			// The service would refuse the retry; do not offer the control.
+			view.CanRetry = false
+			view.RetryAction = ""
+		}
+		section.Recent = append(section.Recent, view)
+	}
 }
 
 // pageError renders a page-level failure. A missing row is 404; an unavailable
@@ -1007,6 +1085,12 @@ func userNotice(code string) string {
 		return "The Discord account was unlinked. The account, role, status, password and characters were unchanged."
 	case "discord-not-linked":
 		return "No Discord account is linked to that account."
+	case "discord-message-queued":
+		return "The message was queued for Discord delivery. Its status is shown below."
+	case "discord-message-already-queued":
+		return "That message was already queued. No second message was created."
+	case "discord-message-requeued":
+		return "The Discord notification was queued again."
 	case "approved":
 		return "The account was approved. The user can now sign in."
 	case "approval-withdrawn":

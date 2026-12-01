@@ -24,6 +24,7 @@ var expectedMigrationHashes = map[string]string{
 	"migrations/0007_movement_related_movement.sql": "1b3d78fbfa4583a7cf155c838d874ab83f0afb4f42fce60eda5064d75dfb0c40",
 	"migrations/0008_inventory_request.sql":         "e109f3599803018e857c90b081ad7d772363136b32d80c575743dbf61cc066ba",
 	"migrations/0009_inventory_classification.sql":  "5778a06ccb4ac4728778068b3470afb5d7dff670f84efbc49ef04f3da96bade7",
+	"migrations/0010_discord_notification.sql":      "a8672aba44747c661e284034073f7f5813999c895abf92e8008e4862004db730",
 }
 
 func TestMigrationManifest(t *testing.T) {
@@ -222,6 +223,43 @@ func TestMigrationManifest(t *testing.T) {
 	for _, forbidden := range []string{"DELIMITER", "TRIGGER", "PROCEDURE", "CREATE FUNCTION", "DROP", "MODIFY"} {
 		if strings.Contains(strings.ToUpper(text), forbidden) {
 			t.Fatalf("0008 must not contain %s", forbidden)
+		}
+	}
+
+	// 0010 creates exactly one table and touches nothing else. The design's
+	// contract is additive-only, so ALTER, DROP and MODIFY are forbidden.
+	body, err = migrationFiles.ReadFile("migrations/0010_discord_notification.sql")
+	if err != nil {
+		t.Fatalf("read 0010: %v", err)
+	}
+	text = string(body)
+	if got := strings.Count(text, "CREATE TABLE IF NOT EXISTS DiscordNotification"); got != 1 {
+		t.Fatalf("0010 CREATE TABLE DiscordNotification count = %d, want 1", got)
+	}
+	for _, required := range []string{
+		"NotificationType", "RecipientUserID", "SubjectType", "SubjectID", "DedupeKey",
+		"MessageText", "Status", "AttemptCount", "NextAttemptAt", "ExpiresAt",
+		"LastAttemptAt", "LastErrorCode", "LastHTTPStatus", "SentAt", "DiscordUserID",
+		"DiscordChannelID", "DiscordMessageID", "CorrelationID", "CreatedByUserID",
+		"CreatedByName", "EventAt", "CreatedAt",
+		"uq_notification_dedupe",
+		"ix_notification_due",
+		"ix_notification_recipient",
+		"ix_notification_subject",
+		"ix_notification_status_created",
+		"ck_notification_type",
+		"ck_notification_subject",
+		"ck_notification_message",
+		"ck_notification_attempts",
+		"ck_notification_sent",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("0010 is missing %s", required)
+		}
+	}
+	for _, forbidden := range []string{"DELIMITER", "TRIGGER", "PROCEDURE", "CREATE FUNCTION", "DROP", "ALTER", "MODIFY"} {
+		if strings.Contains(strings.ToUpper(text), forbidden) {
+			t.Fatalf("0010 must not contain %s", forbidden)
 		}
 	}
 }

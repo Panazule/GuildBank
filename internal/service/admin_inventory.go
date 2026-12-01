@@ -68,6 +68,11 @@ var OfficerAuditEventTypes = []string{
 	// two officer decision events. These are Officer work because a request
 	// decision issues or refuses inventory.
 	"REQUEST_CREATED", "REQUEST_CANCELLED", "REQUEST_COMPLETED", "REQUEST_DENIED",
+	// Discord notification lifecycle (DN-001 §9.1). Six events: queueing,
+	// delivery, terminal failure, skipping, manual requeue and the best-effort
+	// enqueue failure. Message bodies never enter audit.
+	"NOTIFICATION_QUEUED", "NOTIFICATION_SENT", "NOTIFICATION_FAILED",
+	"NOTIFICATION_SKIPPED", "NOTIFICATION_REQUEUED", "NOTIFICATION_ENQUEUE_FAILED",
 }
 
 // UserAuditEventTypes are the account-administration and profile events. They
@@ -177,6 +182,10 @@ type AdminInventoryService struct {
 	itemNames *ItemNameResolver
 	now       func() time.Time
 	logger    *slog.Logger
+	// notifications is the best-effort post-commit enqueue point. It is nil in
+	// degraded configurations and in tests that do not exercise notifications,
+	// which keeps every decision path working exactly as before.
+	notifications *NotificationService
 }
 
 // NewAdminInventoryService wires the administrative inventory path. A nil store
@@ -201,6 +210,41 @@ func NewAdminInventoryService(store AdminStore, settings InventorySettingsReader
 // Ready reports whether the guild store is available.
 func (s *AdminInventoryService) Ready() bool {
 	return s != nil && s.store != nil && s.store.Ready()
+}
+
+// AttachNotifications wires the best-effort post-commit notification enqueue.
+// It is a setter rather than a constructor argument so the existing inventory
+// constructors, and every test that builds one, keep their contract. A nil
+// service simply means no notification is attempted.
+func (s *AdminInventoryService) AttachNotifications(notifications *NotificationService) {
+	if s == nil {
+		return
+	}
+	s.notifications = notifications
+}
+
+// enqueueDecisionNotification attempts the notification for a decision that has
+// already committed. It never returns an error, never rolls anything back and
+// never changes the officer's outcome (design §4.5, §6.1).
+func (s *AdminInventoryService) enqueueDecisionNotification(ctx context.Context,
+	request domain.InventoryRequest, approved bool, issued uint32, officerNote string,
+	actor domain.Actor, correlationID, sourceIP string, decidedAt time.Time) {
+	if s == nil || s.notifications == nil {
+		return
+	}
+	decided := request
+	decided.DecidedAt = &decidedAt
+	decided.DecisionNote = officerNote
+	if approved {
+		decided.Status = domain.RequestCompleted
+		decided.IssuedQuantity = &issued
+	} else {
+		decided.Status = domain.RequestDenied
+	}
+	s.notifications.EnqueueRequestDecision(ctx, RequestDecisionNotification{
+		Request: decided, Approved: approved, IssuedQuantity: issued,
+		OfficerNote: officerNote, Actor: actor, CorrelationID: correlationID, SourceIP: sourceIP,
+	})
 }
 
 // ResolveItemName returns the exact-name lookup used by the name-first create

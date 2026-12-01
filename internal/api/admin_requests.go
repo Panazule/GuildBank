@@ -22,6 +22,9 @@ type adminRequestHandler struct {
 	admin  *service.AdminInventoryService
 	views  *views
 	logger *slog.Logger
+	// notifications feeds the request-detail panel. A nil service leaves the
+	// panel explaining that notifications are unavailable.
+	notifications *service.NotificationService
 	// now is injectable so the age bands are deterministic in tests. A nil
 	// value uses the wall clock.
 	now func() time.Time
@@ -154,6 +157,8 @@ func adminRequestNotice(code string) string {
 		return "Another officer already decided this request."
 	case "stale-item":
 		return "The item changed since this page was loaded. Review the current lot state and approve again."
+	case "notification-requeued":
+		return "The Discord notification was queued again."
 	}
 	return ""
 }
@@ -210,10 +215,39 @@ func (h *adminRequestHandler) loadDetail(ctx context.Context, requestID, selfUse
 		h.logger.Warn("request history unavailable", "inventory_request_id", requestID, "error", err)
 	}
 	entries := make([]auditEntryView, 0, len(history.Entries))
+	enqueueFailed := false
 	for _, entry := range history.Entries {
 		entries = append(entries, auditEntryViewOf(entry))
+		if entry.EventType == "NOTIFICATION_ENQUEUE_FAILED" {
+			enqueueFailed = true
+		}
 	}
-	return adminRequestDetailOf(request, lot, lotFound, entries, selfUserID, h.currentTime()), nil
+	data := adminRequestDetailOf(request, lot, lotFound, entries, selfUserID, h.currentTime())
+	data.Notification = h.requestNotificationPanel(ctx, request, enqueueFailed)
+	return data, nil
+}
+
+// requestNotificationPanel reads the queue row and the readiness predicate. The
+// read is best effort: the decision page still renders when the queue is
+// unavailable (AC-22).
+func (h *adminRequestHandler) requestNotificationPanel(ctx context.Context,
+	request domain.InventoryRequest, enqueueFailed bool) notificationPanelView {
+	ready := false
+	if h.notifications != nil {
+		if cfg, err := h.notifications.Config(ctx); err == nil && cfg.Ready() && h.notifications.Configured() {
+			ready = true
+		}
+	}
+	if h.notifications == nil {
+		return notificationPanelView{Show: true, Unavailable: true}
+	}
+	row, found, err := h.notifications.LatestForRequest(ctx, request.RequestID)
+	if err != nil {
+		h.logger.Warn("request notification status unavailable",
+			"inventory_request_id", request.RequestID, "error", err)
+		return notificationPanelView{Show: true, Unavailable: true}
+	}
+	return requestNotificationPanelOf(request, row, found, ready, enqueueFailed)
 }
 
 // approve issues the requested quantity (or the reduced short-stock quantity)

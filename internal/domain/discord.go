@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"strings"
 	"time"
 )
@@ -40,4 +41,29 @@ func (p DiscordProfile) DisplayName() string {
 		return name
 	}
 	return strings.TrimSpace(p.UserName)
+}
+
+// DiscordBotError is the bounded failure of one bot REST call. StatusCode is the
+// HTTP status (0 for a network failure) and Code is a closed application enum,
+// never provider text.
+type DiscordBotError struct {
+	StatusCode int
+	Code       string
+	RetryAfter time.Duration
+}
+
+func (e *DiscordBotError) Error() string {
+	if e == nil {
+		return "discord bot call failed"
+	}
+	return "discord bot call failed: " + e.Code
+}
+
+// AsDiscordBotError extracts the bounded failure from an error chain.
+func AsDiscordBotError(err error) (*DiscordBotError, bool) {
+	var botErr *DiscordBotError
+	if errors.As(err, &botErr) {
+		return botErr, true
+	}
+	return nil, false
 }

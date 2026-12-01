@@ -75,6 +75,15 @@ var SettingDefinitions = []SettingDefinition{
 		Help: "HTTPS URL returning the OpenDKP roster as JSON. Leave blank to keep suggestions off."},
 	{Key: "OpenDkpRosterRefreshHours", Label: "OpenDKP roster refresh interval (hours)", Type: domain.SettingInteger,
 		Default: "24", Help: "1 to 168 hours; the roster is refreshed in the background after a profile page is viewed once the interval has elapsed."},
+	// Discord Notifications Phase 1 (DN-001 §5.3). The feature is off by default
+	// and independent of DiscordEnabled: already-linked accounts can receive DMs
+	// while OAuth is disabled, and vice versa.
+	{Key: "DiscordNotificationsEnabled", Label: "Discord notifications", Type: domain.SettingBoolean,
+		Default: "false", Help: "true or false; requires the bot application ID, bot token and a guild ID"},
+	{Key: "DiscordBotClientId", Label: "Discord bot application ID", Type: domain.SettingString,
+		Default: "", Help: "Application ID from the bot's Discord developer portal entry; used for the invite URL"},
+	{Key: "DiscordBotToken", Label: "Discord bot token", Type: domain.SettingSecret, Secret: true,
+		Default: "", Help: "Stored in SQLite; blank keeps the existing value. Never returned by the API."},
 }
 
 var settingByName = func() map[string]SettingDefinition {
@@ -244,6 +253,10 @@ func validateSettingValue(def SettingDefinition, value string) string {
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return "must be true or false"
 		}
+	case "DiscordNotificationsEnabled":
+		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
+			return "must be true or false"
+		}
 	case "SelfRegistrationEnabled":
 		if _, err := strconv.ParseBool(strings.TrimSpace(value)); err != nil {
 			return "must be true or false"
@@ -272,6 +285,20 @@ func validateSettingValue(def SettingDefinition, value string) string {
 			return "must be the 15–25 digit Discord application ID"
 		}
 	case "DiscordClientSecret":
+		if value == "" {
+			return "must not be blank"
+		}
+		if len(value) > 200 {
+			return "must be at most 200 bytes"
+		}
+	case "DiscordBotClientId":
+		if value == "" {
+			return ""
+		}
+		if !discordSnowflakePattern.MatchString(value) {
+			return "must be the 15–25 digit Discord application ID"
+		}
+	case "DiscordBotToken":
 		if value == "" {
 			return "must not be blank"
 		}

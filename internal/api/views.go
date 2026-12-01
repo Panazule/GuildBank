@@ -122,6 +122,9 @@ type settingsPageData struct {
 	// Roster is the read-only OpenDKP diagnostics block. The zero value renders
 	// the "disabled" line, so a settings page can never fail because of it.
 	Roster rosterStatusView
+	// Notifications is the Discord notification block. It is informational and
+	// best effort; an unavailable queue shows "unavailable".
+	Notifications service.NotificationStatusView
 }
 
 // rosterStatusView is the Administrator presentation of the roster cache. It
@@ -666,6 +669,51 @@ type adminDiscordView struct {
 	CanUnlink bool
 	// BlockedReason explains why a linked identity has no unlink control.
 	BlockedReason string
+
+	// Manual messaging (DN-001 §8.2). CanMessage mirrors the full decision:
+	// linked, in reach, and notifications ready. The form is convenience only;
+	// the service re-checks every rule.
+	CanMessage           bool
+	MessageBlockedReason string
+	MessageAction        string
+	Nonce                string
+	MessageValue         string
+	MessageError         string
+	// NotificationPaused reflects the process-local 401 pause.
+	NotificationPaused      bool
+	NotificationPauseReason string
+	// RecentAvailable is false when the queue read failed; the identity and
+	// account controls still render.
+	RecentAvailable bool
+	Recent          []notificationRowView
+}
+
+// notificationRowView is the bounded presentation of one queue row. The message
+// body is never rendered and provider text never reaches the page.
+type notificationRowView struct {
+	ID          int64
+	When        string
+	Type        string
+	Status      string
+	StatusClass string
+	Detail      string
+	Attempts    uint32
+	CanRetry    bool
+	RetryAction string
+}
+
+// notificationPanelView is the request-detail notification section. The page
+// distinguishes "no intent" from "intent could not be stored" using the audit
+// history it already loads (design §8.3).
+type notificationPanelView struct {
+	Show          bool
+	Unavailable   bool
+	Public        bool
+	Pending       bool
+	PendingReady  bool
+	HasRow        bool
+	EnqueueFailed bool
+	Row           notificationRowView
 }
 
 type accountPasswordPageData struct {

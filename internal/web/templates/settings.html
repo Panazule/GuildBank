@@ -29,7 +29,7 @@
           <input name="{{.Key}}" value="{{index $.Form .Key}}" type="url">
         {{else if eq .Key "OpenDkpRosterRefreshHours"}}
           <input name="{{.Key}}" value="{{index $.Form .Key}}" type="number" min="1" max="168">
-        {{else if or (eq .Key "DiscordEnabled") (eq .Key "SelfRegistrationEnabled") (eq .Key "OpenDkpEnabled")}}
+        {{else if or (eq .Key "DiscordEnabled") (eq .Key "SelfRegistrationEnabled") (eq .Key "OpenDkpEnabled") (eq .Key "DiscordNotificationsEnabled")}}
           <select name="{{.Key}}">
             <option value="false"{{if ne (index $.Form .Key) "true"}} selected{{end}}>Disabled</option>
             <option value="true"{{if eq (index $.Form .Key) "true"}} selected{{end}}>Enabled</option>
@@ -60,6 +60,32 @@
         <button type="submit">Refresh now</button>
       </form>
     {{end}}
+    <h2>Discord notifications</h2>
+    {{if not .Notifications.Enabled}}
+      <p class="muted">Discord notifications are disabled. Enable the master switch above to turn them on.</p>
+    {{else if not .Notifications.Ready}}
+      <p class="muted">Not configured. Set the bot application ID, the bot token and the guild ID; nothing is queued until all three are present.</p>
+    {{else if .Notifications.Paused}}
+      <div class="alert alert-error" role="alert">Paused: {{.Notifications.PauseReason}}. Replace the bot token below and check again.</div>
+    {{else}}
+      <p>Status: <strong>Ready</strong></p>
+    {{end}}
+    {{if .Notifications.BotClientID}}
+      <p class="muted">Bot application ID: <span class="mono">{{.Notifications.BotClientID}}</span>{{if .Notifications.GuildID}} · guild <span class="mono">{{.Notifications.GuildID}}</span>{{end}}</p>
+    {{end}}
+    {{if .Notifications.InviteURL}}
+      <p class="muted">Invite the bot to the guild with <a class="link" href="{{.Notifications.InviteURL}}" rel="noreferrer">the bot invite link</a>.</p>
+    {{end}}
+    {{if .Notifications.QueueAvailable}}
+      <p>Queue: {{.Notifications.Queue.Pending}} pending · {{.Notifications.Queue.Retrying}} retrying · {{.Notifications.Queue.Failed}} failed</p>
+      <p class="muted">Last successful delivery: {{if .Notifications.LastSentText}}{{.Notifications.LastSentText}}{{else}}never{{end}} · message retention: {{.Notifications.RetentionDays}} days</p>
+    {{else}}
+      <p class="muted">Queue status is unavailable.</p>
+    {{end}}
+    <form method="post" action="/admin/settings/discord/check">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit">Check bot</button>
+    </form>
   </main>
   {{template "footer" .}}
 </body>

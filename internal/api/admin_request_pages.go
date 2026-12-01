@@ -113,6 +113,9 @@ type adminRequestDetailPageData struct {
 	LotDetailURL  string
 	LotHistoryURL string
 	History       []auditEntryView
+	// Notification is the bounded Discord notification panel. The zero value
+	// renders nothing extra.
+	Notification notificationPanelView
 }
 
 // adminRequestRowOf renders one request. The officer's own row gets a neutral

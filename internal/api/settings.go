@@ -13,10 +13,11 @@ import (
 )
 
 type settingsHandler struct {
-	settings *service.SettingsService
-	roster   *service.RosterService
-	views    *views
-	logger   *slog.Logger
+	settings      *service.SettingsService
+	roster        *service.RosterService
+	notifications *service.NotificationService
+	views         *views
+	logger        *slog.Logger
 }
 
 type settingResponse struct {
@@ -49,6 +50,9 @@ func (h *settingsHandler) page(c *gin.Context) {
 			notice = "Settings saved."
 		}
 	}
+	if code := strings.TrimSpace(c.Query("discord")); code != "" {
+		notice = discordCheckNotice(code)
+	}
 	h.render(c, http.StatusOK, rows, nil, "", notice, formValues(rows))
 }
 
@@ -62,6 +66,54 @@ func (h *settingsHandler) refreshRoster(c *gin.Context) {
 		return
 	}
 	c.Redirect(http.StatusSeeOther, "/admin/settings?opendkp="+outcome)
+}
+
+// checkBot validates the bot token and the configured guild membership with two
+// read-only Discord calls. It sends no message and persists nothing.
+func (h *settingsHandler) checkBot(c *gin.Context) {
+	if h.notifications == nil {
+		c.Redirect(http.StatusSeeOther, "/admin/settings?discord=notifications_unavailable")
+		return
+	}
+	result, err := h.notifications.CheckBot(c.Request.Context())
+	code := result.Code
+	switch {
+	case result.OK:
+		code = "ready"
+	case err != nil:
+		h.logger.Warn("discord bot check failed", "request_id", GetRequestID(c), "error", err)
+		code = "transient"
+	case code == "":
+		code = "transient"
+	}
+	c.Redirect(http.StatusSeeOther, "/admin/settings?discord="+code)
+}
+
+// discordCheckNotice maps a machine-written code to fixed text.
+func discordCheckNotice(code string) string {
+	switch code {
+	case "ready":
+		return "The bot token is valid and the bot is a member of the configured guild."
+	case "bot_unauthorized":
+		return "Discord rejected the bot token. Replace it below and check again."
+	case "guild_not_found":
+		return "The bot is not a member of the configured guild. Invite it and check again."
+	case "guild_forbidden":
+		return "Discord refused the guild check. Confirm the guild ID and the bot's access."
+	case "notifications_unavailable", "transient":
+		return "The Discord check did not complete. Confirm the settings and try again."
+	default:
+		return "The Discord check did not complete. Confirm the settings and try again."
+	}
+}
+
+// notificationStatus reads the settings block. Diagnostics must never break the
+// page an administrator uses to fix them.
+func (h *settingsHandler) notificationStatus(c *gin.Context) service.NotificationStatusView {
+	if h.notifications == nil {
+		return service.NotificationStatusView{}
+	}
+	return h.notifications.Status(c.Request.Context())
 }
 
 // refreshRosterOutcome performs one manual refresh and returns the bounded
@@ -133,6 +185,11 @@ func (h *settingsHandler) update(c *gin.Context) {
 		return
 	}
 	h.logger.Info("settings updated", "user_id", principal.User.ID, "request_id", GetRequestID(c))
+	if h.notifications != nil {
+		// A bot-setting change may clear a 401 pause immediately instead of
+		// waiting for the next 60-second re-check.
+		h.notifications.Wake()
+	}
 	if wantsHTML(c) {
 		c.Redirect(http.StatusSeeOther, "/admin/settings?saved=1")
 		return
@@ -178,9 +235,10 @@ func (h *settingsHandler) render(c *gin.Context, status int, rows []domain.Setti
 			Notice:      notice,
 			ErrorFields: fields,
 		},
-		Settings: settingViews(rows),
-		Form:     form,
-		Roster:   h.rosterStatus(c),
+		Settings:      settingViews(rows),
+		Form:          form,
+		Roster:        h.rosterStatus(c),
+		Notifications: h.notificationStatus(c),
 	})
 }
 

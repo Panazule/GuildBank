@@ -119,6 +119,60 @@
     {{else if .Discord.BlockedReason}}
     <div class="alert alert-warn" role="status">{{.Discord.BlockedReason}}</div>
     {{end}}
+
+    {{if .Discord.CanMessage}}
+    <details class="discord-message">
+      <summary>Send Discord message</summary>
+      <form method="post" action="{{.Discord.MessageAction}}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="hidden" name="nonce" value="{{.Discord.Nonce}}">
+        <label>
+          Message
+          <textarea name="message" rows="4" maxlength="1500" required>{{.Discord.MessageValue}}</textarea>
+          <span class="help">Up to 1500 characters. Queued messages are delivered by the GuildBank bot.</span>
+        </label>
+        {{with .Discord.MessageError}}<p class="field-error">{{.}}</p>{{end}}
+        <div class="wizard-actions">
+          <button type="submit" class="secondary">Queue message</button>
+        </div>
+      </form>
+    </details>
+    {{else if .Discord.MessageBlockedReason}}
+    <p class="muted">{{.Discord.MessageBlockedReason}}</p>
+    {{end}}
+    {{end}}
+
+    <h3>Recent Discord notifications</h3>
+    {{if not .Discord.RecentAvailable}}
+      <p class="muted">Notification status is temporarily unavailable.</p>
+    {{else if .Discord.Recent}}
+    <div class="table-scroll" role="region" aria-label="Recent Discord notifications" tabindex="0">
+      <table class="audit-table">
+        <thead>
+          <tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Detail</th><th scope="col">Action</th></tr>
+        </thead>
+        <tbody>
+          {{range .Discord.Recent}}
+          <tr>
+            <td class="cell-nowrap">{{.When}}</td>
+            <td class="cell-nowrap">{{.Type}}</td>
+            <td class="cell-nowrap"><span class="status-badge">{{.Status}}</span></td>
+            <td>{{.Detail}}</td>
+            <td>
+              {{if .CanRetry}}
+              <form method="post" action="{{.RetryAction}}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                <button type="submit" class="link-button">Retry</button>
+              </form>
+              {{else}}<span class="muted">—</span>{{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+      <p class="muted">No Discord notifications have been queued for this account.</p>
     {{end}}
     {{end}}
 
