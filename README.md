@@ -152,8 +152,14 @@ Setup:
 
 1. Create a **separate Discord application** and add a bot user.
 2. Copy the application ID and the bot token.
-3. Invite the bot to the guild with `scope=bot&permissions=0` (the invite link is
-   shown on `/admin/settings`).
+3. In the bot application's **Installation** page, confirm the Guild Install
+   scopes and permissions and invite the bot with the link that page provides.
+   `/admin/settings` shows the same link
+   (`https://discord.com/oauth2/authorize?client_id=<application ID>`): GuildBank
+   passes only the application ID and never adds `scope=` or `permissions=`, so
+   the portal stays the single source of truth for both. No guild permission is
+   required; DMs need a shared guild, and `Send Messages` is only relevant if the
+   deployment prefers an explicit minimal permission.
 4. In `/admin/settings`, set `DiscordBotClientId`, `DiscordBotToken` and the
    existing `DiscordGuildId`, enable **Discord notifications**, then use
    **Check bot**. `Check bot` calls only `GET /users/@me` and

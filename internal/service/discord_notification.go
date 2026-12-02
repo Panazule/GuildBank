@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,13 +114,26 @@ func (c NotificationConfig) Ready() bool {
 	return c.Enabled && c.BotClientID != "" && c.BotToken != "" && c.GuildID != ""
 }
 
-// InviteURL is the bot invite link shown to an administrator.
+// InviteURL is the bot invite link shown to an administrator. It carries the
+// client ID and nothing else, which makes it the same link Discord's own
+// Installation page provides: the scopes and permissions Discord asks for are
+// whatever the Developer Portal configures for this application.
+//
+// The scope and permissions parameters are deliberately NOT set here. An
+// administrator who changes the install settings in the portal expects the
+// link on this page to follow, and a value hard-coded in GuildBank would
+// silently override the portal instead — the failure mode is a bot invited
+// with fewer permissions than the portal claims, or one that never receives
+// applications.commands because a constant from an old release says so.
+// GuildBank still exercises no guild permission of its own: DMs need a shared
+// guild, not a channel permission (DN-001 §4.1).
 func (c NotificationConfig) InviteURL() string {
 	if c.BotClientID == "" {
 		return ""
 	}
-	return "https://discord.com/oauth2/authorize?client_id=" + c.BotClientID +
-		"&scope=bot&permissions=0"
+	query := url.Values{}
+	query.Set("client_id", c.BotClientID)
+	return DiscordAuthorizeURL + "?" + query.Encode()
 }
 
 // ParseNotificationConfig reads the notification keys out of a settings snapshot.

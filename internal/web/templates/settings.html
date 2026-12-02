@@ -74,7 +74,7 @@
       <p class="muted">Bot application ID: <span class="mono">{{.Notifications.BotClientID}}</span>{{if .Notifications.GuildID}} · guild <span class="mono">{{.Notifications.GuildID}}</span>{{end}}</p>
     {{end}}
     {{if .Notifications.InviteURL}}
-      <p class="muted">Invite the bot to the guild with <a class="link" href="{{.Notifications.InviteURL}}" rel="noreferrer">the bot invite link</a>.</p>
+      <p class="muted">Invite the bot to the guild with <a class="link" href="{{.Notifications.InviteURL}}" rel="noreferrer">the bot invite link</a>. It is the link from the bot application's Discord Developer Portal <em>Installation</em> page, so the scopes and permissions Discord asks for are the ones configured there, not values GuildBank overrides.</p>
     {{end}}
     {{if .Notifications.QueueAvailable}}
       <p>Queue: {{.Notifications.Queue.Pending}} pending · {{.Notifications.Queue.Retrying}} retrying · {{.Notifications.Queue.Failed}} failed</p>

@@ -81,7 +81,7 @@ var SettingDefinitions = []SettingDefinition{
 	{Key: "DiscordNotificationsEnabled", Label: "Discord notifications", Type: domain.SettingBoolean,
 		Default: "false", Help: "true or false; requires the bot application ID, bot token and a guild ID"},
 	{Key: "DiscordBotClientId", Label: "Discord bot application ID", Type: domain.SettingString,
-		Default: "", Help: "Application ID from the bot's Discord developer portal entry; used for the invite URL"},
+		Default: "", Help: "Application ID from the bot's Discord developer portal entry; used for the invite link and diagnostics"},
 	{Key: "DiscordBotToken", Label: "Discord bot token", Type: domain.SettingSecret, Secret: true,
 		Default: "", Help: "Stored in SQLite; blank keeps the existing value. Never returned by the API."},
 }

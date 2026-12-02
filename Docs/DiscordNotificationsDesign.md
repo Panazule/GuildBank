@@ -206,7 +206,7 @@ The worker is a normal service in `internal/service`, backed by a narrow `Notifi
 
 The bot still needs a Discord **application registration** and a bot user. The application is separate; the runtime is integrated. This is not a contradiction: it is the smallest operational footprint with the narrowest credential scope.
 
-**Bot invite shape.** Invite the bot to the configured guild with the `bot` scope and no privileged intents. Phase 1 needs no slash commands, so `applications.commands` is not requested. The recommended permission set is zero guild permissions; Discord allows a bot that shares a guild with a user to open a DM with that user. If the deployment prefers an explicit minimal permission, `Send Messages` is sufficient, but channel permissions are not what authorizes a DM. The bot must be a member of the guild identified by the existing `DiscordGuildId`; otherwise DM creation may fail with `403`.
+**Bot invite shape.** GuildBank does not choose the bot's scopes or permissions. It links the bot application ID to Discord's own install URL and lets the Developer Portal's **Installation** page decide. Invite the bot to the configured guild from that page with the `bot` scope, no privileged intents and no guild permission; Phase 1 needs no slash commands, so `applications.commands` is not required either. Discord allows a bot that shares a guild with a user to open a DM with that user. If the deployment prefers an explicit minimal permission, `Send Messages` is sufficient, but channel permissions are not what authorizes a DM. The bot must be a member of the guild identified by the existing `DiscordGuildId`; otherwise DM creation may fail with `403`.
 
 ### 4.2 Notification delivery model
 
@@ -541,11 +541,12 @@ It is documented in this section and in the operator notes. Retention is not a p
 **Invite URL**
 
 ```text
-https://discord.com/oauth2/authorize
-  ?client_id=<DiscordBotClientId>
-  &scope=bot
-  &permissions=0
+https://discord.com/oauth2/authorize?client_id=<DiscordBotClientId>
 ```
+
+That is the same link Discord's Developer Portal **Installation** page provides, and it is deliberately all GuildBank sends: no `scope=`, no `permissions=`, and no `guild_id` prefill. The scopes and permissions the consent screen asks for are whatever the portal configures for this application, which is the only place an administrator should have to look. Appending either parameter would silently override the portal and let the two drift apart — an administrator who adds `applications.commands` or a permission in the portal would get a different result from GuildBank's link, with nothing on either screen saying so.
+
+The portal's defaults must therefore leave **Guild Install** enabled. An application configured for user install only refuses this link with Discord's invalid-scopes error; enabling Guild Install is the fix. A bot installed with no guild permission still works: DM creation is authorized by the shared guild, not by a channel permission.
 
 The operator selects the configured guild on Discord's consent screen. If the bot later leaves the guild, DM creation may fail with `403`; that is a terminal per-message failure with a clear operator remedy (re-invite and retry).
 
@@ -1359,7 +1360,7 @@ This phase needs a user-facing preference table and a consent decision. It must 
 1. Create a **separate Discord application** for the bot (recommended) or, with owner approval, reuse the OAuth application.
 2. Add a bot user and copy the bot token.
 3. Copy the application ID.
-4. Invite the bot to the guild with `scope=bot&permissions=0` (or minimal `Send Messages` if the owner prefers).
+4. On the application's **Installation** page, confirm Guild Install is enabled with the scopes and permissions you want, then invite the bot to the guild with the link that page provides — the same link `/admin/settings` shows.
 5. In GuildBank Settings, set `DiscordBotClientId`, `DiscordBotToken`, confirm `DiscordGuildId`, then enable `DiscordNotificationsEnabled`.
 6. Optionally use **Check bot** to validate the token.
 7. Approve a test request or queue a manual message to a willing linked officer account.
