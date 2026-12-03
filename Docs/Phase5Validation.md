@@ -103,7 +103,7 @@ Rendered HTML and CSS were captured from the live stack: the public list and det
 |---|---|
 | `UI-01` responsive width | `main.card.inventory-card` and the admin cards use `width: min(120rem, calc(100% - 1.5rem))`; `clamp()` padding retained; 900 px breakpoints keep the layout usable |
 | `UI-02` grid columns | The public list has no `EQUID` or `ID` header; the admin grid keeps both, because they are its identity fields |
-| `UI-03` compact filters | `.filter-grid` (public) and `.admin-filter-grid` (admin/audit) render one compact multi-column filter grid per screen, collapsing to two columns and then one |
+| `UI-03` compact filters | `.filter-grid` (public) and `.admin-filter-grid` (admin/audit) render one compact multi-column filter grid per screen. Both use `auto-fit` with a fixed per-track floor (`minmax(9rem, 1fr)` and `minmax(11rem, 1fr)`), so the column count follows the width the card offers and the row wraps instead of overflowing the card at any intermediate viewport; `.filter-grid` then collapses to two columns at 1100 px and one at 640 px, and its Apply/Clear pair always starts a new line under the fields |
 | `UI-04` EQResource link | Icon-only anchor with `aria-label`, `title`, `rel="noopener noreferrer"` and `target="_blank"` |
 | `UI-05` density | `.cell-nowrap` applies `white-space: nowrap` above 900 px; the failure column is capped with ellipsis |
 | `UI-06` dates | Detail page shows `Date added`, `Open to personas` and `Open to bazaar` with ISO `datetime` values plus human text; the edit form posts two `type="date"` inputs and a `readonly` quantity |

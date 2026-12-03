@@ -204,3 +204,44 @@ func TestInventoryCSSUIAmendments(t *testing.T) {
 		t.Fatal("the fixed 80 rem inventory cap is still present")
 	}
 }
+
+// TestInventoryFilterGridWraps pins the responsive filter row. The seven fixed
+// tracks used before this fix (14rem + 6 × 9rem of track plus 6 × 0.75rem of
+// gap, i.e. a 1160 px floor) outgrew the card between roughly 1100 px and
+// 1290 px of viewport — the region below the fixed template's floor but above
+// the 1100 px breakpoint — and pushed the Sort select past the card border. The
+// row is now an auto-fit grid whose tracks derive from the width the card
+// offers, so it wraps instead of overflowing, and no track may fall below 9rem.
+func TestInventoryFilterGridWraps(t *testing.T) {
+	body, err := Static.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
+	css := string(body)
+	for _, want := range []string{
+		".filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr))",
+		".filter-grid > * { min-width: 0; }",
+		".filter-grid > label:first-child { grid-column: span 2; }",
+		".filter-grid > .filter-actions { grid-column: 1 / span 2; }",
+		".filter-grid > label:first-child { grid-column: auto; }",
+		".filter-grid > .filter-actions { grid-column: auto; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("app.css is missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"minmax(14rem, 2fr) repeat(6, minmax(9rem, 1fr))",
+		"repeat(6, minmax(9rem",
+	} {
+		if strings.Contains(css, forbidden) {
+			t.Fatalf("app.css still contains the fixed seven-track filter template %q", forbidden)
+		}
+	}
+	// Overflow would also have to hide the symptom, which the row must never do.
+	for _, forbidden := range []string{".filter-grid { overflow-x", ".inventory-filters { overflow-x"} {
+		if strings.Contains(css, forbidden) {
+			t.Fatalf("the filter area must wrap, not scroll: %q", forbidden)
+		}
+	}
+}

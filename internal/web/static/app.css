@@ -325,7 +325,23 @@ button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 main.card.inventory-card { width: min(120rem, calc(100% - 1.5rem)); }
 .inventory-filters { margin: 1rem 0 0.5rem; padding: 0.9rem; border: 1px solid var(--border); border-radius: var(--radius); background: rgba(0, 0, 0, 0.12); }
-.filter-grid { display: grid; grid-template-columns: minmax(14rem, 2fr) repeat(6, minmax(9rem, 1fr)); gap: 0.75rem; align-items: start; }
+/* The filter row wraps instead of overflowing. Every track is at least 9 rem,
+   the width the old template already called the floor for one dropdown, and
+   `auto-fit` derives the column count from the width the card actually offers.
+   A fixed seven-track template could not do that: 14 rem + 6 x 9 rem of track
+   plus 6 x 0.75 rem of gap is a 1160 px floor, and above the 1100 px breakpoint
+   any card narrower than that pushed "Sort" past the card border. Tracks never
+   shrink below 9 rem, and a control can never widen its track, because the
+   items may shrink (`min-width: 0`). */
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; align-items: start; }
+.filter-grid > * { min-width: 0; }
+/* The search field keeps twice the width of a dropdown; when the row folds it
+   claims a whole line instead of squeezing the selects beside it. */
+.filter-grid > label:first-child { grid-column: span 2; }
+/* Apply/Clear always start a new line under the fields, as they always have,
+   and keep two tracks of width so the button and the link stay on one line
+   instead of drifting into whatever spare column the row happens to have. */
+.filter-grid > .filter-actions { grid-column: 1 / span 2; }
 .filter-grid label { font-size: 0.85rem; }
 .filter-grid input, .filter-grid select { margin-top: 0.25rem; padding: 0.55rem 0.65rem; }
 .filter-grid select:focus, .inventory-pager a:focus, .inventory-table a:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -353,7 +369,12 @@ main.card.inventory-card { width: min(120rem, calc(100% - 1.5rem)); }
 .detail-list dt { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em; }
 .detail-list dd { margin: 0.25rem 0 0; }
 @media (max-width: 1100px) {
+  /* Two deliberate columns: the search field takes the first line, the selects
+     pair up under it. The `auto` resets keep the wide-screen spans and the
+     two-track action row out of the narrow layout. */
   .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filter-grid > label:first-child { grid-column: auto; }
+  .filter-grid > .filter-actions { grid-column: auto; }
 }
 @media (max-width: 640px) {
   .filter-grid { grid-template-columns: 1fr; }
