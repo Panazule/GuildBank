@@ -204,7 +204,7 @@ healthcheck binary is not justified here.
 
 | Path | Type | Contents | Backed up |
 |---|---|---|---|
-| `/config` | volume | `guildbank.db`, `-wal`, `-shm` | Yes (§11) |
+| `/config` | volume | `guildbank.db`, `-wal`, `-shm`, and `branding/guild-logo.{png,jpg,webp}` (the optional guild logo, one file) | Yes (§11) |
 | `/tmp` | tmpfs, 64 MB | transient | No |
 | `/app` | image, read-only | binary | No |
 | `/data` | **not used** | Any older note referencing `/data` is superseded; the SQLite default is `/config/guildbank.db` | — |
@@ -1001,7 +1001,8 @@ and treats it as a release artifact kept in step with the image.
 
 Help text that belongs in the template:
 
-- `/config` holds SQLite (`guildbank.db`), the Settings secrets and the only mutable state.
+- `/config` holds SQLite (`guildbank.db`), the optional guild logo
+  (`branding/guild-logo.*`), the Settings secrets and the only mutable state.
   Put it on a pool/share with snapshots where available.
 - Host port `8080` is contested on many Unraid boxes. The **host** port may change (e.g.
   `8081`); the **container** port must stay `8080` unless `GUILDBANK_PORT` is changed to
@@ -1174,7 +1175,7 @@ should say so.
 
 | Store | Contents | Backed up? | Method | Cadence |
 |---|---|---|---|---|
-| SQLite `/config` | Accounts, sessions, Settings (including the Discord secret and a copy of the MariaDB password), setup state | **Yes — mandatory** | Container stopped, directory copy (the file is WAL-mode; a graceful stop checkpoints and truncates the WAL via `PRAGMA wal_checkpoint(TRUNCATE)`, `sqlite/store.go:122`) | Weekly + before every upgrade |
+| SQLite `/config` | Accounts, sessions, Settings (including the Discord secret and a copy of the MariaDB password), setup state, and the optional guild logo at `branding/guild-logo.*` | **Yes — mandatory** | Container stopped, directory copy (the file is WAL-mode; a graceful stop checkpoints and truncates the WAL via `PRAGMA wal_checkpoint(TRUNCATE)`, `sqlite/store.go:122`) | Weekly + before every upgrade |
 | MariaDB application tables | `ImportBatch`, `ImportList`, `GuildBankItems`, `InventoryMovement`, `InventoryRequest`, `Audit`, `schema_migrations` | **Yes — mandatory** | `mariadb-dump --single-transaction` | Daily + before every upgrade |
 | `items` (slim seed) | 144,712 reference rows | **No** | Reproducible from the release artifact; re-running `-seed-items` restores it exactly | — |
 | `items_meta` | Seed version record | **No** | Recreated by `-seed-items` | — |

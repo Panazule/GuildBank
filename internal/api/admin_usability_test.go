@@ -82,7 +82,7 @@ func TestAdminItemViewStatusLabelDistinguishesIssued(t *testing.T) {
 // TestAdminListRendersIssuedBadgeAndContextLinks renders the list template to
 // prove the ISSUED badge appears and the row actions carry the filtered view.
 func TestAdminListRendersIssuedBadgeAndContextLinks(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestAdminListRendersIssuedBadgeAndContextLinks(t *testing.T) {
 // carries the same state and label the public grid renders, and the persisted
 // "Unspecified" group is presented as "Other".
 func TestAdminListRendersAvailabilityAfterQuantity(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

@@ -16,7 +16,7 @@ import (
 // the Return action, anchors on its RowKey and is not selectable for bulk
 // removal (D5).
 func TestAdminListRendersMovementIssuedRow(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

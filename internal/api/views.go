@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"fmt"
 	"html/template"
@@ -20,8 +21,30 @@ type views struct {
 	templates *template.Template
 }
 
-func newViews(fs embed.FS) (*views, error) {
-	t, err := template.ParseFS(fs, "templates/*.html")
+func newViews(fs embed.FS, branding *service.BrandingService) (*views, error) {
+	// The guild name and the optional logo appear in the shared header of every
+	// page, so they are template functions rather than per-page fields: one
+	// template renders them and no page constructor can forget them.
+	//
+	// Each call reads the current value instead of a cached snapshot, so a
+	// renamed guild or a replaced logo is visible on the next page. Templates
+	// run without a request context; the reads behind these functions are local
+	// SQLite and filesystem calls.
+	funcs := template.FuncMap{
+		"guildName": func() string {
+			if branding == nil {
+				return service.DefaultGuildName
+			}
+			return branding.GuildName(context.Background())
+		},
+		"guildLogoURL": func() string {
+			if branding == nil {
+				return ""
+			}
+			return branding.LogoURL()
+		},
+	}
+	t, err := template.New("guildbank").Funcs(funcs).ParseFS(fs, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("api: parse templates: %w", err)
 	}
@@ -125,6 +148,18 @@ type settingsPageData struct {
 	// Notifications is the Discord notification block. It is informational and
 	// best effort; an unavailable queue shows "unavailable".
 	Notifications service.NotificationStatusView
+	// Branding is the guild name and the current logo, used by the Guild
+	// branding section and its preview.
+	Branding brandingView
+}
+
+// brandingView is the settings page's presentation of the guild identity. It
+// mirrors what the shared header renders so the administrator sees the result
+// of an upload before leaving the page.
+type brandingView struct {
+	Name    string
+	LogoURL string
+	HasLogo bool
 }
 
 // rosterStatusView is the Administrator presentation of the roster cache. It

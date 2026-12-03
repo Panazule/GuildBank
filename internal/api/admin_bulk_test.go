@@ -29,7 +29,7 @@ func bulkTestItem(id int64) domain.AdminInventoryItem {
 }
 
 func TestAdminInventoryPageRendersBulkSelectionAndOtherLabel(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestAdminInventoryPageRendersBulkSelectionAndOtherLabel(t *testing.T) {
 }
 
 func TestAdminBulkRemovePageRendersApplyForm(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

@@ -3,14 +3,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{.CSRF}}">
-  <title>{{.Title}} · Aeternus Guild Bank</title>
+  <title>{{.Title}} · {{guildName}} Guild Bank</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 {{end}}
 
 {{define "nav"}}
-<header class="site-header">
-  <a class="brand" href="/">Aeternus <span>Guild Bank</span></a>
+<header class="site-header{{if guildLogoURL}} has-logo{{end}}">
+  <a class="brand" href="/">{{with guildLogoURL}}<img class="brand-logo" src="{{.}}" alt="{{guildName}} Guild Bank">{{else}}{{guildName}} <span class="brand-suffix">Guild Bank</span>{{end}}</a>
   <nav aria-label="Main">
     <a href="/">Inventory</a>
     {{if not .User}}

@@ -219,5 +219,11 @@ func requestBodyLimit(c *gin.Context) int64 {
 		c.Request.Method == http.MethodPut {
 		return 2 << 20
 	}
+	// A guild logo is at most BrandingLogoMaxBytes; the extra 64 KiB covers the
+	// multipart framing so an oversized image reaches the service and gets the
+	// friendly "8 MB or smaller" message instead of a truncated-request error.
+	if path == "/admin/settings/branding/logo" && c.Request.Method == http.MethodPost {
+		return service.BrandingLogoMaxBytes + (64 << 10)
+	}
 	return 1 << 20
 }

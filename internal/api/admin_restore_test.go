@@ -44,7 +44,7 @@ func TestAdminItemViewRestorable(t *testing.T) {
 // TestAdminListRendersRestoreActionForPlainRemovedRow locks the list action:
 // Restore appears only on a plain removed row and carries the filtered view.
 func TestAdminListRendersRestoreActionForPlainRemovedRow(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

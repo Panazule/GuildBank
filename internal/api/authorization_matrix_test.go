@@ -23,6 +23,8 @@ var routeMatrix = map[string]routeClass{
 	"GET /readyz":            classPublic,
 	"GET /static/*filepath":  classPublic,
 	"HEAD /static/*filepath": classPublic,
+	// The guild logo is public because the login page carries the same header.
+	"GET /branding/logo": classPublic,
 
 	// Bootstrap: CSRF tokens, login and the first-run wizard.
 	"GET /api/v1/auth/csrf":     classPublic,
@@ -151,6 +153,9 @@ var routeMatrix = map[string]routeClass{
 	"POST /api/v1/settings": classAdmin,
 	// Manual OpenDKP roster refresh: a cache operation, still Administrator-only.
 	"POST /admin/settings/opendkp/refresh": classAdmin,
+	// Guild branding: the logo upload replaces or removes one file in /config.
+	"POST /admin/settings/branding/logo":        classAdmin,
+	"POST /admin/settings/branding/logo/remove": classAdmin,
 	// The read-only Discord bot check is configuration diagnostics.
 	"POST /admin/settings/discord/check": classAdmin,
 

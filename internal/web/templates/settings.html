@@ -10,9 +10,49 @@
     <p class="muted">Application configuration is stored in SQLite. The MariaDB password is never returned by the API.</p>
     {{if .Notice}}<div class="alert alert-ok" role="status">{{.Notice}}</div>{{end}}
     {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+    <h2>Guild branding</h2>
+    <div class="branding-panel">
+      <div class="branding-preview">
+        {{if .Branding.LogoURL}}
+          <img class="brand-logo" src="{{.Branding.LogoURL}}" alt="{{.Branding.Name}} Guild Bank">
+        {{else}}
+          <span class="branding-sample">{{.Branding.Name}} <span class="brand-suffix">Guild Bank</span></span>
+          <span class="muted">No logo uploaded.</span>
+        {{end}}
+      </div>
+      <p class="muted">This is the header. A stored logo replaces the guild name and is rendered as the page banner at the title's size; with no logo the guild name is shown as text.</p>
+      <form method="post" action="/api/v1/settings" class="stack">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <label>
+          Guild name
+          <input name="GuildName" value="{{index .Form "GuildName"}}" required maxlength="64">
+          <span class="help">1–64 characters</span>
+        </label>
+        {{with index .ErrorFields "GuildName"}}<p class="field-error">{{.}}</p>{{end}}
+        <div class="wizard-actions"><button type="submit" class="primary">Save guild name</button></div>
+      </form>
+      <form method="post" action="/admin/settings/branding/logo" enctype="multipart/form-data" class="branding-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <label>
+          Guild logo
+          <input type="file" name="logo" accept="image/png,image/jpeg,image/webp" required>
+          <span class="help">PNG, JPEG or WebP, up to 8 MB. The file is stored in the /config volume, so it survives container rebuilds and application upgrades.</span>
+        </label>
+        <button type="submit" class="primary">Upload logo</button>
+      </form>
+      {{if .Branding.HasLogo}}
+      <form method="post" action="/admin/settings/branding/logo/remove" class="branding-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit" class="secondary">Remove logo</button>
+      </form>
+      {{end}}
+    </div>
+
+    <h2>Application settings</h2>
     <form method="post" action="/api/v1/settings" class="stack">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       {{range .Settings}}
+      {{if ne .Key "GuildName"}}
       <label>
         {{.Label}}
         {{if .Secret}}
@@ -40,6 +80,7 @@
         <span class="help">{{.Help}}</span>
       </label>
       {{with index $.ErrorFields .Key}}<p class="field-error">{{.}}</p>{{end}}
+      {{end}}
       {{end}}
       <div class="wizard-actions"><button type="submit" class="primary">Save settings</button></div>
     </form>

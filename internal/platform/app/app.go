@@ -157,6 +157,13 @@ func Run(ctx context.Context, opts Options) error {
 	opendkpClient := opendkp.NewClient(nil, opts.Version)
 	rosterService := service.NewRosterService(ctx, settingsService, appStore, opendkpClient, logger)
 
+	// Guild branding: the display name is the GuildName setting and the optional
+	// logo is one file beside the SQLite database, inside the persistent /config
+	// volume. Image bytes never enter SQLite or MariaDB and the file survives
+	// container rebuilds and application upgrades.
+	brandingDir := filepath.Join(filepath.Dir(cfg.SQLitePath), service.BrandingDirName)
+	brandingService := service.NewBrandingService(settingsService, brandingDir)
+
 	// Discord notifications (DN-001). The queue is MariaDB, identities stay in
 	// SQLite, and the worker is one goroutine in this process. A missing guild
 	// store leaves the service unavailable rather than blocking startup.
@@ -229,6 +236,7 @@ func Run(ctx context.Context, opts Options) error {
 		Registration:   registrationService,
 		Roster:         rosterService,
 		Notifications:  notificationService,
+		Branding:       brandingService,
 		Version:        opts.Version,
 		TrustedProxies: cfg.TrustedProxies,
 		SecureCookies:  cfg.SecureCookies,
@@ -250,6 +258,7 @@ func Run(ctx context.Context, opts Options) error {
 	logger.Info("application starting",
 		"addr", srv.Addr,
 		"sqlite_path", cfg.SQLitePath,
+		"branding_dir", brandingDir,
 		"guild_store", cfg.MariaDB.Redacted(),
 		"trusted_proxies", len(cfg.TrustedProxies),
 		"secure_cookies", cfg.SecureCookies,

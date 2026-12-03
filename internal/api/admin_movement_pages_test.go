@@ -19,7 +19,7 @@ import (
 func newPageTestHandler(t *testing.T, store *movementFakeStore) *adminInventoryHandler {
 	t.Helper()
 	h := newMovementTestHandler(store)
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

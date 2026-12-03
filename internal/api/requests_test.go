@@ -30,7 +30,7 @@ func (f requestTestCharacters) List(ctx context.Context, userID int64) ([]domain
 }
 
 func newRequestTestHandler(store *movementFakeStore) *requestHandler {
-	viewSet, err := newViews(web.Templates)
+	viewSet, err := newViews(web.Templates, nil)
 	if err != nil {
 		panic(err)
 	}

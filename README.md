@@ -82,9 +82,9 @@ Compose uses disposable development credentials and two named volumes:
 `guildbank_config` for `/config` and `guildbank_mariadb` for the database.
 Both survive container recreation and `docker compose down`; only
 `docker compose down -v` (or deleting the volumes) removes the data. A bare
-`docker run` needs `-v guildbank_config:/config` to persist `guildbank.db`
-the same way. The application container runs as UID/GID 10001 and only
-writes `/config` and `/tmp`.
+`docker run` needs `-v guildbank_config:/config` to persist `guildbank.db` and the
+`branding/guild-logo.*` upload the same way. The application container runs as
+UID/GID 10001 and only writes `/config` and `/tmp`.
 
 ## Configuration
 
@@ -205,6 +205,28 @@ rows can be purged after a restore if that is unacceptable. Terminal rows are
 purged automatically after 90 days; audit metadata is retained under the normal
 audit policy.
 
+### Guild branding
+
+`/admin/settings` starts with a **Guild branding** section: the guild name (the
+existing `GuildName` setting) and one optional logo. With no logo, every page
+header (including login and setup) renders the configured name followed by
+*Guild Bank*. A stored logo replaces that text and is rendered at the size of the
+title it stands in for, so a wordmark reads as the guild's name rather than as a
+small icon.
+
+- Formats: PNG, JPEG and WebP, up to 8 MB. The type is sniffed from the uploaded
+  bytes; the file name is never trusted, so a renamed file is accepted only when
+  its content really is one of those images.
+- The logo is a single file in the `/config` volume, beside the SQLite database:
+  `/config/branding/guild-logo.png`, `.jpg` or `.webp`. Image bytes are never
+  stored in SQLite or MariaDB, and the file survives container rebuilds,
+  container replacement and application upgrades. Back up `/config/branding`
+  with `guildbank.db`.
+- **Upload logo** replaces the previous file, leaving no orphan, and **Remove
+  logo** deletes it, returning the header to the text brand. Either failure is
+  reported with fixed text; a later missing or unreadable file falls back to the
+  text header rather than breaking a page.
+
 ## Endpoints
 
 | Method | Path | Behaviour |
@@ -255,6 +277,9 @@ audit policy.
 | GET | `/admin/settings` | Administrator settings screen |
 | GET | `/api/v1/settings` | Redacted settings JSON; secrets never returned |
 | PUT/POST | `/api/v1/settings` | Validate and persist settings; POST is the HTML form adapter for PUT |
+| GET | `/branding/logo` | Public guild logo image on a versioned, cacheable URL; `404` when no logo is stored |
+| POST | `/admin/settings/branding/logo` | Administrator multipart logo upload (PNG/JPEG/WebP, ≤ 8 MB); replaces the stored file and `303`s to `/admin/settings?branding=…` |
+| POST | `/admin/settings/branding/logo/remove` | Administrator logo removal; deletes the file and `303`s to `/admin/settings?branding=removed` |
 | POST | `/admin/settings/opendkp/refresh` | Administrator manual OpenDKP roster refresh; CSRF-protected and throttled |
 | GET | `/admin/opendkp/characters` | Officer/Administrator cached OpenDKP character list with claim/Discord mapping, search, filters and sorts |
 | POST | `/admin/opendkp/characters/refresh` | Officer/Administrator manual OpenDKP roster refresh from the character list; same shared action as Settings |

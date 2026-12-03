@@ -13,7 +13,7 @@ import (
 // reach a guild store.
 func renderNav(t *testing.T, user *domain.User) string {
 	t.Helper()
-	viewSet, err := newViews(web.Templates)
+	viewSet, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

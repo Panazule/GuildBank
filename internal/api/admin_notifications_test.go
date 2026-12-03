@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -407,14 +406,16 @@ func TestPhase1ExposesNoNotificationJSONRoute(t *testing.T) {
 }
 
 func TestRequestDetailTemplateRendersNotificationStates(t *testing.T) {
-	viewSet, err := template.ParseFS(web.Templates, "templates/*.html")
+	// Parse through newViews so the shared header's guildName/guildLogoURL
+	// functions exist, exactly as the router registers them.
+	viewSet, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("parse templates: %v", err)
 	}
 	render := func(data adminRequestDetailPageData) string {
 		t.Helper()
 		var buf bytes.Buffer
-		if err := viewSet.ExecuteTemplate(&buf, "admin_request_detail.html", data); err != nil {
+		if err := viewSet.templates.ExecuteTemplate(&buf, "admin_request_detail.html", data); err != nil {
 			t.Fatalf("render: %v", err)
 		}
 		return buf.String()

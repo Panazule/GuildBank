@@ -70,7 +70,7 @@ func TestAdminIssuedRecipientURL(t *testing.T) {
 // TestAdminListRendersIssuedQueueLinks renders the list and proves an issued row
 // links its recipient and badge to the issued queue while an active row does not.
 func TestAdminListRendersIssuedQueueLinks(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestAdminListRendersIssuedQueueLinks(t *testing.T) {
 // TestAdminListIssuedHintForActiveRecipient proves Active + recipient renders the
 // empty-state hint that points at the issued queue instead of a dead end.
 func TestAdminListIssuedHintForActiveRecipient(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestAdminListIssuedHintForActiveRecipient(t *testing.T) {
 // TestAdminDetailHidesRestoreForIssuedRow proves the detail page offers Return,
 // not Restore, for an issued row.
 func TestAdminDetailHidesRestoreForIssuedRow(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}

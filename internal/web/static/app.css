@@ -37,15 +37,34 @@ a:hover { color: #fff0c0; }
   border-bottom: 1px solid var(--border);
   background: rgba(18, 20, 15, 0.88);
 }
+/* With a banner logo the artwork — not the padding — defines the height of the
+   band, so the vertical padding is halved. The text brand keeps the roomier
+   default. */
+.site-header.has-logo { padding-block: 0.5rem; }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
   color: var(--text);
   font-family: Georgia, "Times New Roman", serif;
   font-size: 1.35rem;
   letter-spacing: 0.04em;
   text-decoration: none;
 }
-.brand span { color: var(--accent); }
+/* A configured guild logo replaces the name text, so it is sized like the page
+   title it stands in for: a banner lockup, not a badge. The height tracks the
+   viewport and the width follows the image's own aspect ratio, so a wordmark is
+   never stretched, squashed or cropped. The width bound keeps a very wide upload
+   from pushing the navigation off screen on a narrow window. */
+.brand-logo {
+  display: block;
+  height: clamp(2.75rem, 6vw, 6rem);
+  width: auto;
+  max-width: min(46vw, 22rem);
+  object-fit: contain;
+}
+.brand-suffix { color: var(--accent); }
 .site-header nav { display: flex; align-items: center; gap: 1rem; }
 .inline-form { display: inline; margin: 0; }
 .link-button {
@@ -211,9 +230,17 @@ button.secondary:hover { border-color: var(--accent); }
 
 @media (max-width: 560px) {
   .steps { grid-template-columns: repeat(2, 1fr); }
-  .site-header { align-items: flex-start; flex-direction: column; }
   .wizard-actions { justify-content: stretch; }
   .wizard-actions button { flex: 1 1 auto; }
+}
+
+/* The header stacks well before phone width: a banner logo plus a full
+   navigation row no longer fits side by side, and squeezing the artwork would
+   turn the page title back into a badge. Stacked, the logo has the whole width
+   to itself, so it grows again instead of shrinking with the viewport. */
+@media (max-width: 800px) {
+  .site-header { align-items: flex-start; flex-direction: column; }
+  .brand-logo { height: clamp(2.75rem, 12vw, 4.5rem); }
 }
 
 /* Phase 3 import review */
@@ -324,7 +351,6 @@ main.card.inventory-card { width: min(120rem, calc(100% - 1.5rem)); }
 @media (max-width: 640px) {
   .filter-grid { grid-template-columns: 1fr; }
   .filter-actions { align-items: flex-start; flex-direction: column; }
-  .site-header { align-items: flex-start; flex-direction: column; }
 }
 
 /* Phase 5 administrative inventory and public inventory UI amendments */
@@ -560,3 +586,39 @@ main.card.admin-home {
   display: inline-block;
   white-space: nowrap;
 }
+
+/* Guild branding (Settings) and the uploadable logo. The panel shows exactly
+   what the shared header renders, so an administrator sees the result before
+   leaving the page. */
+.branding-panel {
+  display: grid;
+  gap: 1rem;
+  margin: 0.75rem 0 1.75rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.12);
+}
+.branding-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  min-height: 3.5rem;
+}
+.branding-sample {
+  margin: 0;
+  color: var(--text);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.35rem;
+  letter-spacing: 0.04em;
+}
+.branding-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+}
+.branding-form label { flex: 1 1 18rem; }
+.branding-form .help { max-width: 44rem; }
+input[type="file"] { padding: 0.45rem 0.5rem; }

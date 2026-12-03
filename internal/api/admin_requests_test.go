@@ -19,7 +19,7 @@ import (
 var adminRequestTestNow = time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 
 func newAdminRequestTestHandler(store *movementFakeStore) *adminRequestHandler {
-	viewSet, err := newViews(web.Templates)
+	viewSet, err := newViews(web.Templates, nil)
 	if err != nil {
 		panic(err)
 	}

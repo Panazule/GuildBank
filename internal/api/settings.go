@@ -16,6 +16,7 @@ type settingsHandler struct {
 	settings      *service.SettingsService
 	roster        *service.RosterService
 	notifications *service.NotificationService
+	branding      *service.BrandingService
 	views         *views
 	logger        *slog.Logger
 }
@@ -53,7 +54,18 @@ func (h *settingsHandler) page(c *gin.Context) {
 	if code := strings.TrimSpace(c.Query("discord")); code != "" {
 		notice = discordCheckNotice(code)
 	}
-	h.render(c, http.StatusOK, rows, nil, "", notice, formValues(rows))
+	message := ""
+	if code := strings.TrimSpace(c.Query("branding")); code != "" {
+		switch code {
+		case "uploaded":
+			notice = "Guild logo saved."
+		case "removed":
+			notice = "Guild logo removed. The header shows the guild name only."
+		default:
+			message = brandingErrorMessage(code)
+		}
+	}
+	h.render(c, http.StatusOK, rows, nil, message, notice, formValues(rows))
 }
 
 // refreshRoster runs the Administrator's manual refresh. It is a POST with a
@@ -105,6 +117,116 @@ func discordCheckNotice(code string) string {
 	default:
 		return "The Discord check did not complete. Confirm the settings and try again."
 	}
+}
+
+// uploadLogo stores the uploaded guild logo in the branding directory that
+// lives in the /config volume. Only the file system changes: no setting row is
+// written, so the logo is not image data in SQLite. The action redirects back
+// to the settings page with one bounded outcome code, which keeps the page's
+// existing notice pattern and never renders a filesystem error.
+func (h *settingsHandler) uploadLogo(c *gin.Context) {
+	if h.branding == nil {
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=failed")
+		return
+	}
+	defer func() {
+		if c.Request.MultipartForm != nil {
+			_ = c.Request.MultipartForm.RemoveAll()
+		}
+	}()
+	// The request body limit is raised for this route in requestBodyLimit; the
+	// service enforces the real BrandingLogoMaxBytes image limit.
+	if err := c.Request.ParseMultipartForm(service.BrandingLogoMaxBytes + (64 << 10)); err != nil {
+		var maxBytes *http.MaxBytesError
+		if errors.As(err, &maxBytes) {
+			c.Redirect(http.StatusSeeOther, "/admin/settings?branding=too_large")
+			return
+		}
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=missing")
+		return
+	}
+	files := c.Request.MultipartForm.File[service.BrandingLogoField]
+	if len(files) != 1 || files[0].Size == 0 {
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=missing")
+		return
+	}
+	file, err := files[0].Open()
+	if err != nil {
+		h.logger.Warn("guild logo upload could not be read",
+			"request_id", GetRequestID(c), "error", err)
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=failed")
+		return
+	}
+	defer file.Close()
+	if err := h.branding.SaveLogo(file); err != nil {
+		switch {
+		case errors.Is(err, service.ErrLogoUnsupported):
+			c.Redirect(http.StatusSeeOther, "/admin/settings?branding=unsupported")
+		case errors.Is(err, service.ErrLogoTooLarge):
+			c.Redirect(http.StatusSeeOther, "/admin/settings?branding=too_large")
+		case errors.Is(err, service.ErrLogoEmpty):
+			c.Redirect(http.StatusSeeOther, "/admin/settings?branding=missing")
+		default:
+			h.logger.Error("guild logo save failed",
+				"request_id", GetRequestID(c), "error", err)
+			c.Redirect(http.StatusSeeOther, "/admin/settings?branding=failed")
+		}
+		return
+	}
+	if principal, ok := CurrentSession(c); ok {
+		h.logger.Info("guild logo saved", "user_id", principal.User.ID,
+			"request_id", GetRequestID(c))
+	}
+	c.Redirect(http.StatusSeeOther, "/admin/settings?branding=uploaded")
+}
+
+// removeLogo deletes the stored logo and returns the header to text only. It is
+// idempotent, so removing an already absent logo still reports success.
+func (h *settingsHandler) removeLogo(c *gin.Context) {
+	if h.branding == nil {
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=failed")
+		return
+	}
+	if err := h.branding.RemoveLogo(); err != nil {
+		h.logger.Error("guild logo removal failed",
+			"request_id", GetRequestID(c), "error", err)
+		c.Redirect(http.StatusSeeOther, "/admin/settings?branding=failed")
+		return
+	}
+	if principal, ok := CurrentSession(c); ok {
+		h.logger.Info("guild logo removed", "user_id", principal.User.ID,
+			"request_id", GetRequestID(c))
+	}
+	c.Redirect(http.StatusSeeOther, "/admin/settings?branding=removed")
+}
+
+// brandingErrorMessage maps a branding outcome code to fixed text. The page
+// never renders a filesystem or provider message.
+func brandingErrorMessage(code string) string {
+	switch code {
+	case "unsupported":
+		return "The logo must be a PNG, JPEG or WebP image."
+	case "too_large":
+		return "The logo must be 8 MB or smaller."
+	case "missing":
+		return "Choose a logo file before uploading."
+	default:
+		return "The logo could not be saved. Check that the /config volume is writable and try again."
+	}
+}
+
+// brandingView reports the guild name and the current logo for the settings
+// page. A nil service keeps the seeded default name and shows no logo.
+func (h *settingsHandler) brandingView(c *gin.Context) brandingView {
+	if h.branding == nil {
+		return brandingView{Name: service.DefaultGuildName}
+	}
+	view := brandingView{
+		Name:    h.branding.GuildName(c.Request.Context()),
+		LogoURL: h.branding.LogoURL(),
+	}
+	view.HasLogo = view.LogoURL != ""
+	return view
 }
 
 // notificationStatus reads the settings block. Diagnostics must never break the
@@ -239,6 +361,7 @@ func (h *settingsHandler) render(c *gin.Context, status int, rows []domain.Setti
 		Form:          form,
 		Roster:        h.rosterStatus(c),
 		Notifications: h.notificationStatus(c),
+		Branding:      h.brandingView(c),
 	})
 }
 

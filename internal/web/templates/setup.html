@@ -3,8 +3,8 @@
 <html lang="en">
 {{template "head" .}}
 <body class="auth-page">
-  <header class="site-header">
-    <span class="brand">Aeternus <span>Guild Bank</span></span>
+  <header class="site-header{{if guildLogoURL}} has-logo{{end}}">
+    <span class="brand">{{with guildLogoURL}}<img class="brand-logo" src="{{.}}" alt="{{guildName}} Guild Bank">{{else}}{{guildName}} <span class="brand-suffix">Guild Bank</span>{{end}}</span>
   </header>
   <main class="card setup-card">
     <p class="eyebrow">First run</p>

@@ -25,21 +25,24 @@ type HealthProbe interface {
 
 // Deps are the router dependencies wired by the application.
 type Deps struct {
-	Logger         *slog.Logger
-	Health         HealthProbe
-	Setup          *service.SetupService
-	Auth           *service.AuthService
-	Settings       *service.SettingsService
-	Imports        *service.ImportService
-	Inventory      *service.InventoryService
-	Requests       *service.RequestService
-	Admin          *service.AdminInventoryService
-	Users          *service.UserAdminService
-	Characters     *service.CharacterService
-	Discord        *service.DiscordService
-	Registration   *service.RegistrationService
-	Roster         *service.RosterService
-	Notifications  *service.NotificationService
+	Logger        *slog.Logger
+	Health        HealthProbe
+	Setup         *service.SetupService
+	Auth          *service.AuthService
+	Settings      *service.SettingsService
+	Imports       *service.ImportService
+	Inventory     *service.InventoryService
+	Requests      *service.RequestService
+	Admin         *service.AdminInventoryService
+	Users         *service.UserAdminService
+	Characters    *service.CharacterService
+	Discord       *service.DiscordService
+	Registration  *service.RegistrationService
+	Roster        *service.RosterService
+	Notifications *service.NotificationService
+	// Branding owns the guild display name and the optional logo file. A nil
+	// value keeps the seeded default name and disables logo storage.
+	Branding       *service.BrandingService
 	Version        string
 	TrustedProxies []string
 	StartTime      time.Time
@@ -98,6 +101,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	if deps.StartTime.IsZero() {
 		deps.StartTime = time.Now()
 	}
+	if deps.Branding == nil {
+		// A deployment that did not wire branding still renders a header: the
+		// seeded default name is used and no logo can be stored.
+		deps.Branding = service.NewBrandingService(deps.Settings, "")
+	}
 
 	csrf, err := newCSRFManager(deps.SecureCookies)
 	if err != nil {
@@ -111,7 +119,7 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	viewSet, err := newViews(web.Templates)
+	viewSet, err := newViews(web.Templates, deps.Branding)
 	if err != nil {
 		return nil, err
 	}
@@ -134,13 +142,20 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	}
 	r.StaticFS("/static", http.FS(staticRoot))
 
+	// The guild logo is public (the login page carries the same header) and is
+	// registered before SecurityHeaders so it can be cached with a versioned
+	// URL instead of the application's no-store policy. Request ID, access log
+	// and recovery still apply.
+	logoHandler := &brandingHandler{branding: deps.Branding}
+	r.GET(service.BrandingLogoPath, logoHandler.logo)
+
 	r.Use(SecurityHeaders(), SetupGate(deps.Setup, deps.Logger))
 
 	authHandler := &authHandler{auth: deps.Auth, discord: deps.Discord, registration: deps.Registration,
 		views: viewSet, logger: deps.Logger, secure: deps.SecureCookies, csrfMgr: csrf}
 	setupHandler := &setupHandler{setup: deps.Setup, auth: authHandler, views: viewSet, logger: deps.Logger}
 	settingsHandler := &settingsHandler{settings: deps.Settings, roster: deps.Roster,
-		notifications: deps.Notifications, views: viewSet, logger: deps.Logger}
+		notifications: deps.Notifications, branding: deps.Branding, views: viewSet, logger: deps.Logger}
 	importHandler := &importsHandler{imports: deps.Imports, views: viewSet, logger: deps.Logger}
 	inventoryHandler := &inventoryHandler{inventory: deps.Inventory, requests: deps.Requests,
 		auth: deps.Auth, views: viewSet, logger: deps.Logger}
@@ -346,6 +361,11 @@ func NewRouter(deps Deps) (*gin.Engine, error) {
 	admin.Use(RequireAuth(deps.Auth, deps.SecureCookies), RequirePasswordChanged(),
 		RequireRole(domain.RoleAdmin), csrf.middleware())
 	admin.GET("/admin/settings", settingsHandler.page)
+	// Guild branding: the logo is a file in the /config volume, so it never
+	// travels through the settings table. Both actions are multipart/form
+	// posts with the same CSRF protection as every other admin form.
+	admin.POST("/admin/settings/branding/logo", settingsHandler.uploadLogo)
+	admin.POST("/admin/settings/branding/logo/remove", settingsHandler.removeLogo)
 	admin.GET("/api/v1/settings", settingsHandler.get)
 	admin.PUT("/api/v1/settings", settingsHandler.update)
 	// HTML forms cannot issue PUT; POST is a thin adapter onto the same REST

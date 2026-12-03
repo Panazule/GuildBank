@@ -36,6 +36,9 @@ type harness struct {
 	// a test can seed delivery states or force an enqueue failure.
 	notifications *testNotificationStore
 	bot           *testBotClient
+	// brandingDir is where the router stores the guild logo: the branding
+	// directory inside the harness's temporary data directory.
+	brandingDir string
 }
 
 // fakeDiscordAPI stands in for the Discord provider so the linking flow is
@@ -89,7 +92,8 @@ func newHarness(t *testing.T, secure bool) *harness {
 func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterStore,
 	rosterFetcher service.RosterFetcher) *harness {
 	t.Helper()
-	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "guildbank.db"))
+	dataDir := t.TempDir()
+	store, err := sqlite.Open(context.Background(), filepath.Join(dataDir, "guildbank.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -97,6 +101,7 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		t.Fatalf("Migrate: %v", err)
 	}
 	settings := service.NewSettingsService(store)
+	brandingSvc := service.NewBrandingService(settings, filepath.Join(dataDir, service.BrandingDirName))
 	setup := service.NewSetupService(store, store, setupDBStub{})
 	auth := service.NewAuthService(store, store, settings)
 	users := service.NewUserAdminService(store, nil, slog.New(slog.NewJSONHandler(io.Discard, nil)))
@@ -136,6 +141,7 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		Registration:  registrationSvc,
 		Roster:        rosterSvc,
 		Notifications: notificationSvc,
+		Branding:      brandingSvc,
 		Imports:       service.NewImportService(nil, nil, settings, nil, nil),
 		Inventory:     service.NewInventoryService(nil, settings, nil, nil),
 		Version:       "test",
@@ -158,7 +164,8 @@ func newHarnessWithRoster(t *testing.T, secure bool, rosterStore service.RosterS
 		_ = store.Close()
 	})
 	return &harness{t: t, server: server, client: client, store: store, router: router,
-		discordAPI: discordAPI, notifications: notificationStore, bot: testBot}
+		discordAPI: discordAPI, notifications: notificationStore, bot: testBot,
+		brandingDir: filepath.Join(dataDir, service.BrandingDirName)}
 }
 
 func (h *harness) request(method, path, csrf string, body []byte, accept string) (*http.Response, []byte) {

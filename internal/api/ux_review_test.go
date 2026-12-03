@@ -85,7 +85,7 @@ func domainLabelFor(options []inventorySortOption, value string) string {
 // TestAdminRequestQueueShowsCharacterWithUserName renders the queue and pins
 // both the combined requester label and the two-line actionable filter.
 func TestAdminRequestQueueShowsCharacterWithUserName(t *testing.T) {
-	v, err := newViews(web.Templates)
+	v, err := newViews(web.Templates, nil)
 	if err != nil {
 		t.Fatalf("newViews: %v", err)
 	}
