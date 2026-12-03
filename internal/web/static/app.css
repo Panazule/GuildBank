@@ -53,15 +53,15 @@ a:hover { color: #fff0c0; }
   text-decoration: none;
 }
 /* A configured guild logo replaces the name text, so it is sized like the page
-   title it stands in for: a banner lockup, not a badge. The height tracks the
+   banner it stands in for: a masthead, not a badge. The height tracks the
    viewport and the width follows the image's own aspect ratio, so a wordmark is
    never stretched, squashed or cropped. The width bound keeps a very wide upload
    from pushing the navigation off screen on a narrow window. */
 .brand-logo {
   display: block;
-  height: clamp(2.75rem, 6vw, 6rem);
+  height: clamp(3rem, 7.5vw, 8rem);
   width: auto;
-  max-width: min(46vw, 22rem);
+  max-width: min(52vw, 30rem);
   object-fit: contain;
 }
 .brand-suffix { color: var(--accent); }
@@ -89,6 +89,13 @@ main.card {
 }
 main.card.narrow { width: min(26rem, calc(100% - 2rem)); }
 main.card.setup-card { width: min(46rem, calc(100% - 2rem)); }
+/* A banner and the content under it are one block. The default gap above a card
+   is screen-scaled (up to 4rem) because a 33.5 px text title needed separation
+   from the page below the line; a masthead already owns that space, so with a
+   logo the gap collapses to a hairline and the artwork — not a void — fills the
+   top of the page. The centred narrow cards on auth and error pages keep their
+   own room, because they are deliberately detached from the header. */
+.site-header.has-logo + main.card:not(.narrow) { margin-top: 1rem; }
 
 h1, h2 {
   margin: 0 0 0.5rem;
@@ -240,7 +247,7 @@ button.secondary:hover { border-color: var(--accent); }
    to itself, so it grows again instead of shrinking with the viewport. */
 @media (max-width: 800px) {
   .site-header { align-items: flex-start; flex-direction: column; }
-  .brand-logo { height: clamp(2.75rem, 12vw, 4.5rem); }
+  .brand-logo { height: clamp(3rem, 13vw, 6rem); }
 }
 
 /* Phase 3 import review */
