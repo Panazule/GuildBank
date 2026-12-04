@@ -7,7 +7,7 @@
   <main class="card">
     <p class="eyebrow">Administration</p>
     <h1>Imports</h1>
-    <p class="muted">Upload a tab-delimited InventoryExport.txt. The selector and review rows are grouped by normalized LocationGroup; LocationRaw is retained only for traceability.</p>
+    <p class="muted">The native EverQuest file produced by <code>/outputfile inventory</code> is fully supported and is the recommended import format: in game, run that command and upload the <code>InventoryExport.txt</code> it writes. The review page then lists what the file contained, grouped by the bank location each item was stored in, so you can choose what to bring in before anything reaches guild inventory.</p>
     {{if not .Ready}}
       <div class="alert alert-error" role="alert">The guild database is unavailable. Uploads are disabled until the MariaDB connection is restored and the application is restarted. <a href="/admin/settings">Review database settings</a>.</div>
     {{end}}
@@ -18,7 +18,7 @@
         <label>
           Inventory export file
           <input name="file" type="file" accept=".txt,text/plain" required {{if not .Ready}}disabled{{end}}>
-          <span class="help">Expected columns: Location, Name, ID, Count, Slots. Every accepted row starts selected.</span>
+          <span class="help">Expected columns: Location, Name, ID, Count, Slots. Items in General, Bank and SharedBank slots start selected and every Hoard row starts selected; bag rows and items stored elsewhere start unselected.</span>
         </label>
         <div class="wizard-actions"><button type="submit" class="primary" {{if not .Ready}}disabled{{end}}>Upload and review</button></div>
       </form>

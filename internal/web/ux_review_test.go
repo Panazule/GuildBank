@@ -144,3 +144,44 @@ func TestUXRoundOneCSS(t *testing.T) {
 		}
 	}
 }
+
+// TestAdministrationAndImportWordingNamesTheOfficerTask pins the officer-facing
+// copy on the two administrative entry pages. The import page answers "which
+// file do I upload?" by naming the in-game command that produces it and states
+// the default selection an officer will actually see, instead of explaining
+// location normalization; the Administration landing page no longer describes
+// the navigation architecture.
+func TestAdministrationAndImportWordingNamesTheOfficerTask(t *testing.T) {
+	imports := readEmbedded(t, "templates/imports.html")
+	for _, want := range []string{
+		"/outputfile inventory",
+		"InventoryExport.txt",
+		"is the recommended import format",
+		"start selected",
+	} {
+		if !strings.Contains(imports, want) {
+			t.Fatalf("imports page is missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"LocationGroup", "LocationRaw", "normalized", "traceability",
+		"Every accepted row starts selected",
+	} {
+		if strings.Contains(imports, forbidden) {
+			t.Fatalf("imports page still carries implementation wording %q", forbidden)
+		}
+	}
+
+	admin := readEmbedded(t, "templates/admin_home.html")
+	for _, forbidden := range []string{
+		"Every officer and administrator workflow in one place",
+		"Member actions stay in the main navigation",
+	} {
+		if strings.Contains(admin, forbidden) {
+			t.Fatalf("administration landing page still contains %q", forbidden)
+		}
+	}
+	if !strings.Contains(admin, `href="/my/requests"`) {
+		t.Fatal("the administration page lost its pointer to My requests")
+	}
+}
