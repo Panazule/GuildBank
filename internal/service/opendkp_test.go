@@ -158,6 +158,27 @@ func (f *fakeRosterFetcher) set(result opendkp.Result, err error) {
 	f.result, f.err = result, err
 }
 
+// syncLogBuffer is a bytes.Buffer safe for concurrent use. A lazy roster
+// refresh writes its "shrank" warning from a background goroutine launched by
+// MaybeRefresh, while the test reads the captured output, so the writer and
+// reader must be serialised.
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func rosterSettingsService(enabled bool, source string, hours int) *SettingsService {
 	enabledValue := "false"
 	if enabled {
@@ -381,19 +402,29 @@ func TestRefreshRecordsCodedError(t *testing.T) {
 }
 
 func TestShrinkWarns(t *testing.T) {
-	var buffer bytes.Buffer
+	var buffer syncLogBuffer
 	logger := slog.New(slog.NewTextHandler(&buffer, nil))
 	store := &fakeRosterStore{state: domain.RosterSyncState{CharacterCount: 100}}
 	fetcher := &fakeRosterFetcher{result: opendkp.Result{Entries: manyRosterEntries(40), SourceURL: "https://opendkp.example/roster"}}
 	roster := newTestRoster(store, fetcher, rosterSettingsService(true, "https://opendkp.example/roster", 24), logger)
 
 	roster.MaybeRefresh(context.Background())
-	waitFor(t, "the shrunken swap", func() bool { return store.replaceCount() == 1 })
-	if !strings.Contains(buffer.String(), "opendkp roster shrank") {
-		t.Fatalf("shrink warning missing from log: %s", buffer.String())
+	// MaybeRefresh runs the refresh in a background goroutine that logs the
+	// shrink warning after the swap. Wait for that warning to be captured (not
+	// merely for the store write) so the assertions read a complete record
+	// instead of racing the writer.
+	waitFor(t, "the shrink warning", func() bool {
+		return strings.Contains(buffer.String(), "opendkp roster shrank")
+	})
+	if got := store.replaceCount(); got != 1 {
+		t.Fatalf("replace calls = %d, want 1", got)
 	}
-	if !strings.Contains(buffer.String(), "previous=100") || !strings.Contains(buffer.String(), "current=40") {
-		t.Fatalf("shrink warning lacks both counts: %s", buffer.String())
+	logged := buffer.String()
+	if !strings.Contains(logged, "opendkp roster shrank") {
+		t.Fatalf("shrink warning missing from log: %s", logged)
+	}
+	if !strings.Contains(logged, "previous=100") || !strings.Contains(logged, "current=40") {
+		t.Fatalf("shrink warning lacks both counts: %s", logged)
 	}
 }
 
